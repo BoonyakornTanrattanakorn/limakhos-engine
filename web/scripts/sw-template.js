@@ -11,7 +11,10 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(PRECACHE.map(abs)))
+      .then((cache) =>
+        // `reload` bypasses the HTTP cache: unhashed files (wasm, puzzles, html) must come from this deploy.
+        cache.addAll(PRECACHE.map((path) => new Request(abs(path), { cache: "reload" }))),
+      )
       .then(() => self.skipWaiting()),
   );
 });

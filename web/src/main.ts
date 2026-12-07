@@ -2575,6 +2575,8 @@ class LimakhosApp {
       const { chosen, analysis } = await this.engine.aiMove(fen, level, hashes);
       this.aiThinking = false;
       if (this.currentSnapshot?.fen !== fen || this.mode !== modeAtStart) return;
+      // The game may have ended (flag fall, resignation) while the engine was thinking.
+      if (this.effectiveOutcome().type !== "ongoing") return;
       if (this.analysisEnabled) {
         this.lastAnalysis = analysis;
       }
@@ -3203,7 +3205,13 @@ class LimakhosApp {
       if (!clockShouldRun(this.activeTimeControl(), this.timeline.length - 1)) {
         return;
       }
-      const side = this.currentSnapshot.side_to_move;
+      // Browsing back through the moves swaps `currentSnapshot`; the clock follows the latest ply.
+      const latestFen = this.timeline[this.timeline.length - 1]?.fen;
+      const side: Color = latestFen
+        ? latestFen.trim().toUpperCase().startsWith("B")
+          ? "dark"
+          : "light"
+        : this.currentSnapshot.side_to_move;
       this.clocksMs[side] = Math.max(0, this.clocksMs[side] - dt);
       if (this.clocksMs[side] <= 0) {
         this.forcedOutcome = {
