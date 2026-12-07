@@ -27,6 +27,10 @@ import {
   type GameHistory,
 } from "./profile/history";
 import { renderProfileHtml } from "./profile/page";
+import { buildBoardSvg } from "./export/boardSvg";
+import { encodeGameGif } from "./export/boardRaster";
+import { downloadBlob, svgToPngBlob } from "./export/download";
+import { buildShareUrl, parseShareFen } from "./export/share";
 import {
   loadCreateGame,
   minutesValueText,
@@ -298,6 +302,8 @@ class LimakhosApp {
   private lastAnalysisRunThreads = this.analysisThreads;
   private lastAnalysisCanResume = false;
   private aiThinking = false;
+  /** Position from a `?fen=` share link, loaded on the first boot of the analysis board. */
+  private sharedFen: string | null = null;
   /** One queued premove (made while the opponent is to move). */
   private premove: Premove | null = null;
 
@@ -440,6 +446,7 @@ class LimakhosApp {
     const urlRoom = urlParams.get("room")?.trim();
     const urlMode = urlParams.get("mode")?.trim().toLowerCase();
     const urlPuzzle = urlParams.get("puzzle")?.trim();
+    const urlFen = parseShareFen(window.location.search);
     try {
       const storedTab = localStorage.getItem(LS_HOME_TAB_KEY);
       if (storedTab === "pairing" || storedTab === "computer") {
@@ -449,7 +456,12 @@ class LimakhosApp {
     } catch {
       // Storage unavailable: keep the default lobby tab.
     }
-    if (urlMode === "profile") {
+    if (urlFen && !urlRoom && !urlPuzzle) {
+      this.mode = "analysis";
+      this.analysisEnabled = true;
+      this.sharedFen = urlFen;
+      if (this.prefs.blackFirst) this.orientation = "dark";
+    } else if (urlMode === "profile") {
       this.mode = "profile";
       this.analysisEnabled = false;
     } else if (urlPuzzle || urlMode === "trainer") {
@@ -624,6 +636,11 @@ class LimakhosApp {
       await this.enterTrainer();
     } else if (this.mode === "practice") {
       await this.loadPracticeDrill(this.activeModuleIdx, this.activeDrillIdx);
+    } else if (this.sharedFen) {
+      const fen = this.sharedFen;
+      this.sharedFen = null;
+      await this.loadCustomFen(fen);
+      this.showToast(this.t().sharedPositionLoaded);
     } else {
       await this.startNewGame();
     }
@@ -1204,6 +1221,9 @@ class LimakhosApp {
                     <button type="button" class="li-btn is-sm" id="btn-copy-fen">${ICONS.copy} <span>${t.copyFen}</span></button>
                     <button type="button" class="li-btn is-sm" id="btn-load-fen" ${this.mode === "online" ? "disabled" : ""}>${t.loadFen}</button>
                     <button type="button" class="li-btn is-sm" id="btn-copy-pdn">${ICONS.copy} <span>${t.exportPdn}</span></button>
+                    <button type="button" class="li-btn is-sm" id="btn-copy-link">${ICONS.link} <span>${t.copyLink}</span></button>
+                    <button type="button" class="li-btn is-sm" id="btn-export-png">${ICONS.image} <span>${t.exportPng}</span></button>
+                    <button type="button" class="li-btn is-sm" id="btn-export-gif">${ICONS.film} <span>${t.exportGif}</span></button>
                     <button type="button" class="li-btn is-sm" id="btn-import-pdn" ${this.mode === "online" ? "disabled" : ""}>${t.importPdn}</button>
                     <button type="button" class="li-btn is-sm is-primary" id="btn-review-pdn" ${this.mode === "online" ? "disabled" : ""}>${ICONS.review} <span>${t.reviewPdnButton}</span></button>
                   </div>
@@ -2222,6 +2242,17 @@ class LimakhosApp {
       }
     });
 
+    this.root.querySelector("#btn-copy-link")?.addEventListener("click", () => {
+      const fen = this.currentSnapshot?.fen ?? this.timeline[this.cursor]?.fen;
+      if (!fen) return;
+      const link = buildShareUrl(window.location.href, fen);
+      this.ioTextarea.value = link;
+      void navigator.clipboard?.writeText(link);
+      this.showToast(this.t().linkCopied);
+    });
+    this.root.querySelector("#btn-export-png")?.addEventListener("click", () => void this.exportBoardPng());
+    this.root.querySelector("#btn-export-gif")?.addEventListener("click", () => void this.exportGameGif());
+
     this.root.querySelector("#btn-import-pdn")?.addEventListener("click", async () => {
       const pdn = this.ioTextarea.value.trim();
       if (!pdn || this.mode === "online") return;
@@ -2238,6 +2269,52 @@ class LimakhosApp {
       }
       await this.openReview();
     });
+  }
+
+  /** Save the shown position as a PNG image. */
+  private async exportBoardPng(): Promise<void> {
+    const t = this.t();
+    const pieces = this.currentSnapshot?.pieces ?? this.displayPosition.pieces;
+    try {
+      const svg = buildBoardSvg({
+        pieces,
+        orientation: this.orientation,
+        theme: this.prefs.boardTheme,
+        pieceSet: this.prefs.pieceSet,
+        lastMove: this.timeline[this.cursor]?.lastMove ?? null,
+        showNumbers: this.showNumbers,
+      });
+      const blob = await svgToPngBlob(svg, 800);
+      downloadBlob(blob, `limakhos-position-${this.cursor}.png`);
+      this.showToast(t.exportImageSaved);
+    } catch {
+      this.showToast(t.exportFailed);
+    }
+  }
+
+  /** Render the game on the board as an animated GIF, one frame per ply. */
+  private async exportGameGif(): Promise<void> {
+    const t = this.t();
+    const entries = this.timeline.filter((e) => e.fen);
+    if (entries.length === 0) return;
+    this.showToast(t.exportGifBuilding);
+    await new Promise((resolve) => window.setTimeout(resolve, 30));
+    try {
+      const frames = entries.map((e, i) => ({
+        pieces: parseFenForDisplay(e.fen).pieces,
+        lastMove: e.lastMove ? { from: e.lastMove.from, to: e.lastMove.to } : null,
+        delayMs: i === 0 ? 1500 : i === entries.length - 1 ? 3500 : 900,
+      }));
+      const gif = encodeGameGif(frames, {
+        orientation: this.orientation,
+        theme: this.prefs.boardTheme,
+        size: 400,
+      });
+      downloadBlob(new Blob([gif.buffer as ArrayBuffer], { type: "image/gif" }), "limakhos-game.gif");
+      this.showToast(t.exportGifSaved);
+    } catch {
+      this.showToast(t.exportFailed);
+    }
   }
 
   private async importPdnText(pdn: string, switchToAnalysis = false): Promise<boolean> {

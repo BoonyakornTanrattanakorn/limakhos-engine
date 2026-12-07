@@ -296,6 +296,15 @@ export interface Messages {
   incrementShort: string;
   closeLabel: string;
   premoveToggle: string;
+  exportPng: string;
+  exportGif: string;
+  copyLink: string;
+  exportImageSaved: string;
+  exportGifBuilding: string;
+  exportGifSaved: string;
+  exportFailed: string;
+  linkCopied: string;
+  sharedPositionLoaded: string;
 }
 
 export const MESSAGES: Record<Locale, Messages> = {
@@ -604,6 +613,15 @@ export const MESSAGES: Record<Locale, Messages> = {
     incrementShort: "increment",
     closeLabel: "Close",
     premoveToggle: "Premove (queue a move on the opponent's turn)",
+    exportPng: "Save image",
+    exportGif: "Export GIF",
+    copyLink: "Copy link",
+    exportImageSaved: "Board image saved",
+    exportGifBuilding: "Building GIF...",
+    exportGifSaved: "GIF saved",
+    exportFailed: "Export failed",
+    linkCopied: "Link copied",
+    sharedPositionLoaded: "Position from link loaded",
   },
   th: {
     appTitle: "Limakhos",
@@ -910,5 +928,14 @@ export const MESSAGES: Record<Locale, Messages> = {
     incrementShort: "เวลาเพิ่ม",
     closeLabel: "ปิด",
     premoveToggle: "เดินล่วงหน้า (เดินระหว่างตาคู่ต่อสู้)",
+    exportPng: "บันทึกภาพ",
+    exportGif: "ส่งออก GIF",
+    copyLink: "คัดลอกลิงก์",
+    exportImageSaved: "บันทึกภาพกระดานแล้ว",
+    exportGifBuilding: "กำลังสร้าง GIF...",
+    exportGifSaved: "บันทึก GIF แล้ว",
+    exportFailed: "ส่งออกไม่สำเร็จ",
+    linkCopied: "คัดลอกลิงก์แล้ว",
+    sharedPositionLoaded: "โหลดตำแหน่งจากลิงก์แล้ว",
   },
 };
