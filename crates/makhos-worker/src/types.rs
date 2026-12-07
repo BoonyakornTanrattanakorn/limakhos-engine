@@ -368,6 +368,92 @@ fn default_time_control() -> String {
     "5+3".to_string()
 }
 
+impl CreateRoomRequest {
+    /// Validate and normalise into the request LobbyDO expects, mirroring makhos-server's
+    /// `create_room` handler: `private` wins over `mode`, otherwise only `matchmake`/`queue`
+    /// modes are public (default private); `color` is `light`/`dark` (anything else = no
+    /// preference); `rated` defaults to "the caller is signed in" and a guest can never create
+    /// a rated room. `Err` is a 400 message (unsupported time control).
+    pub fn into_lobby_request(self, user: Option<UserRecord>) -> Result<LobbyCreateRequest, String> {
+        let tc = TimeControl::parse(&self.time_control)?;
+        let private = if let Some(p) = self.private {
+            p
+        } else if let Some(m) = &self.mode {
+            !m.eq_ignore_ascii_case("matchmake") && !m.eq_ignore_ascii_case("queue")
+        } else {
+            true
+        };
+        let preferred_color = match self.color.as_deref().map(str::trim) {
+            Some(c) if c.eq_ignore_ascii_case("light") => Some(Color::Light),
+            Some(c) if c.eq_ignore_ascii_case("dark") => Some(Color::Dark),
+            _ => None,
+        };
+        let rated = self.rated.unwrap_or(user.is_some()) && user.is_some();
+        Ok(LobbyCreateRequest {
+            time_control: tc.id().to_string(),
+            private,
+            rated,
+            preferred_color,
+            creator_user: user,
+            guest_name: self.guest_name,
+        })
+    }
+}
+
+#[cfg(test)]
+mod create_request_tests {
+    use super::*;
+
+    fn req(json: &str) -> CreateRoomRequest {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn user() -> UserRecord {
+        UserRecord {
+            id: 7,
+            username: "alice".into(),
+            rating: 1500.0,
+            rd: 350.0,
+            volatility: 0.06,
+            games_played: 0,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+            created_at: 1,
+        }
+    }
+
+    #[test]
+    fn create_request_defaults_match_makhos_server() {
+        let r = req("{}").into_lobby_request(None).unwrap();
+        assert_eq!(r.time_control, "5+3");
+        assert!(r.private && !r.rated && r.preferred_color.is_none() && r.creator_user.is_none());
+        let r = req("{}").into_lobby_request(Some(user())).unwrap();
+        assert!(r.private && r.rated);
+        assert_eq!(r.creator_user.unwrap().id, 7);
+    }
+
+    #[test]
+    fn create_request_private_mode_color_and_rated_rules() {
+        let r = req(r#"{"mode":"Matchmake","time_control":"blitz"}"#).into_lobby_request(None).unwrap();
+        assert!(!r.private);
+        assert_eq!(r.time_control, "3+2");
+        assert!(!req(r#"{"mode":"queue"}"#).into_lobby_request(None).unwrap().private);
+        assert!(req(r#"{"mode":"challenge"}"#).into_lobby_request(None).unwrap().private);
+        // explicit `private` beats `mode`
+        assert!(req(r#"{"mode":"queue","private":true}"#).into_lobby_request(None).unwrap().private);
+        assert!(!req(r#"{"mode":"x","private":false}"#).into_lobby_request(None).unwrap().private);
+        let r = req(r#"{"color":" DARK "}"#).into_lobby_request(None).unwrap();
+        assert_eq!(r.preferred_color, Some(Color::Dark));
+        assert_eq!(req(r#"{"color":"random"}"#).into_lobby_request(None).unwrap().preferred_color, None);
+        // guests can never create rated rooms; users can opt out
+        assert!(!req(r#"{"rated":true}"#).into_lobby_request(None).unwrap().rated);
+        assert!(req(r#"{"rated":true}"#).into_lobby_request(Some(user())).unwrap().rated);
+        assert!(!req(r#"{"rated":false}"#).into_lobby_request(Some(user())).unwrap().rated);
+        assert!(req(r#"{"time_control":"7+7"}"#).into_lobby_request(None).is_err());
+    }
+}
+
 /// Query string of `GET /ws/room/:id`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct WsQuery {
