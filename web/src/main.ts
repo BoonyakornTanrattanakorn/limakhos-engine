@@ -264,10 +264,10 @@ class LimakhosApp {
   // Home lobby & local profile
   private gameHistory: GameHistory = loadHistory();
   private homeTab: HomeTab = "computer";
-  private homeTabChosen = false;
   private homeLevel = 5;
   private homeSide: HomeSide = "light";
-  private homeOnline: OnlineStatus = "checking";
+  /** "unknown" until the user opens the quick-pairing tab: the home page itself makes no API request. */
+  private homeOnline: OnlineStatus = "unknown";
   private createGame: CreateGameSettings = loadCreateGame();
   private createGameEl: HTMLElement | null = null;
   private createGameOrigin: "home" | "game" = "home";
@@ -463,7 +463,6 @@ class LimakhosApp {
       const storedTab = localStorage.getItem(LS_HOME_TAB_KEY);
       if (storedTab === "pairing" || storedTab === "computer") {
         this.homeTab = storedTab;
-        this.homeTabChosen = true;
       }
     } catch {
       // Storage unavailable: keep the default lobby tab.
@@ -635,11 +634,7 @@ class LimakhosApp {
   private async bootstrapActiveMode(): Promise<void> {
     this.initialBootCancelled = true;
     if (this.mode === "online") return;
-    if (this.mode === "home") {
-      void this.checkHomeOnline();
-      return;
-    }
-    if (this.mode === "profile") return;
+    if (this.mode === "home" || this.mode === "profile") return;
     if (this.mode === "basics") {
       await this.loadBasicsStep(this.activeBasicsLessonIdx, this.activeBasicsStepIdx);
     } else if (this.mode === "puzzles") {
@@ -851,10 +846,8 @@ class LimakhosApp {
     this.renderShell();
     if (nextMode === "online") {
       void this.refreshOnlineLobby();
-    } else if (nextMode === "home") {
-      void this.checkHomeOnline();
-    } else if (nextMode === "profile") {
-      // Static page: nothing to boot.
+    } else if (nextMode === "home" || nextMode === "profile") {
+      // Static pages: nothing to boot (no API request until the user opens quick pairing).
     } else if (nextMode === "basics") {
       void this.loadBasicsStep(this.activeBasicsLessonIdx, this.activeBasicsStepIdx);
     } else if (nextMode === "puzzles") {
@@ -1428,13 +1421,18 @@ class LimakhosApp {
     );
   }
 
-  /** Probe the game server once so the quick-pairing tab can say whether it is available. */
+  /**
+   * Probe the game server so the quick-pairing tab can say whether it is available. Only runs when
+   * the user opens that tab (one Worker request, remembered while it succeeds), never on plain
+   * home page load: every API request counts against the Workers free-tier quota.
+   */
   private async checkHomeOnline(): Promise<void> {
-    if (this.homeOnline !== "checking") return;
+    if (this.homeOnline === "checking" || this.homeOnline === "online") return;
+    this.homeOnline = "checking";
+    if (this.mode === "home") this.renderShell();
     try {
       await this.online.health();
       this.homeOnline = "online";
-      if (!this.homeTabChosen) this.homeTab = "pairing";
     } catch {
       this.homeOnline = "offline";
     }
@@ -1514,13 +1512,13 @@ class LimakhosApp {
   private setHomeTab(tab: HomeTab): void {
     if (tab !== "pairing" && tab !== "computer") return;
     this.homeTab = tab;
-    this.homeTabChosen = true;
     try {
       localStorage.setItem(LS_HOME_TAB_KEY, tab);
     } catch {
       // Remembering the tab is optional.
     }
     this.renderShell();
+    if (tab === "pairing") void this.checkHomeOnline();
   }
 
   /** Open the lichess-style "Create a game" dialog. */

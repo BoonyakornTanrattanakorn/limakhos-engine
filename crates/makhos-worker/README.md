@@ -12,7 +12,7 @@ Cloudflare Workers backend for Limakhos (Worker + Durable Objects + D1), written
 keeps the two from constraining each other. Consequences:
 
 * `cargo test --workspace` at the repo root does **not** include this crate (and is unaffected by it).
-* CI needs a separate step for the worker crate (see below).
+* CI has a separate `worker` job for it (`.github/workflows/ci.yml`): `cargo test`, `cargo check --target wasm32-unknown-unknown`, `npm ci`, `npm run test:integration:slow`.
 * Pure modules are natively testable: the `worker` / `web-sys` deps are
   `[target.'cfg(target_arch = "wasm32")'.dependencies]`, and every glue module / item is
   `#[cfg(target_arch = "wasm32")]`. Natively the crate is just `makhos-core` + serde.
@@ -21,51 +21,83 @@ keeps the two from constraining each other. Consequences:
 
 | Task | Command |
 |---|---|
-| Native unit tests (pure modules) | `cargo test` |
+| Native unit tests (pure modules) | `cargo test` (or `npm run test:unit`) |
 | Type-check the wasm glue quickly | `cargo check --target wasm32-unknown-unknown` |
 | Build the worker (wasm + shim) | `worker-build --release` (or `npm run build`) -> `build/worker/shim.mjs` |
-| Local dev server (port 8787) | `npx wrangler dev --local` (or `npm run dev`); builds via `[build] command`, rebuilds on `src/` changes (~1-2 min with wasm-opt) |
+| Local dev server (port 8787) | `npm run dev` (= `wrangler dev --local`); builds via `[build] command`, rebuilds on `src/` changes (~1-2 min with wasm-opt) |
 | Apply D1 migrations locally | `npx wrangler d1 migrations apply limakhos --local` |
+| Integration tests | `npm run test:integration` (fast, ~1 min once built) / `npm run test:integration:slow` (adds the 3+2 flag scenarios, ~3.5 min) |
 | Bundle size / dry-run deploy | `npx wrangler deploy --dry-run --outdir build/dryrun` |
-| Deploy | `npx wrangler deploy` (after D1 id is set, see `wrangler.toml` TODO) |
+| Deploy | `npm run deploy` (= `wrangler deploy`; after the one-time setup below) |
 
-Prerequisites: Rust + `wasm32-unknown-unknown` target, `cargo install worker-build --locked`
-(0.9.0, downloads `wasm-opt`/`esbuild` on first run), Node + `npm install` (pins `wrangler` 4.171.0;
-npm 12 blocks install scripts, so `package.json` has an `allowScripts` entry for `esbuild` and
-`workerd`; if `wrangler dev` fails to start the runtime run `npm rebuild workerd esbuild`).
+Prerequisites: Rust + `wasm32-unknown-unknown` target, `cargo install worker-build --locked --version 0.9.0`
+(downloads `wasm-opt`/`esbuild` on first run), Node >= 22 + `npm ci` (pins `wrangler` 4.171.0; npm 12 blocks
+install scripts, so `package.json` has an `allowScripts` entry for `esbuild` and `workerd`; if `wrangler dev`
+fails to start the runtime run `npm rebuild workerd esbuild`).
 
-Local secrets/vars: copy `.dev.vars.example` to `.dev.vars` (git-ignored).
-
-CI suggestion: `cd crates/makhos-worker && cargo test && cargo check --target wasm32-unknown-unknown`,
-then `worker-build --release` + the integration script (not written yet; `npm run test:integration`
-is a placeholder).
+Local secrets/vars: copy `.dev.vars.example` to `.dev.vars` (git-ignored) and set `GOOGLE_CLIENT_ID` to your
+real Web client ID to try Google sign-in locally (`http://localhost:5173` and `http://localhost:8787` must be
+authorized JavaScript origins). Guests can always play without it.
 
 Do **not** put `strip = true` in the cargo profile (worker-build README: it breaks later steps).
 The release profile is `opt-level = "s"`, `lto = true`.
 
-## Module map and ownership
+## Integration tests
 
-Pure (native tests): `types` (done), `glicko2` (done), `validate` (done), `room_logic` (room agent),
-`lobby_logic` (lobby agent), `auth` (pure claim checks done; `verify_google_id_token` is the auth
-agent's), `game_store` (pure `plan_game_end` is the room agent's).
-wasm32-only glue: `api`, `db` (api agent), `room_do`, `game_store::save_game` (room agent), `lobby_do`
-(lobby agent). `lib.rs` has the `#[event(fetch)]` entry which calls `api::handle`.
+`tests/integration.mjs` is one self-contained runner (no setup, does not touch `.dev.vars`):
+
+1. generates a throw-away RSA key and passes its JWKS plus a fake client id to `wrangler dev` with `--var`
+   (`GOOGLE_JWKS_OVERRIDE` accepts issuer `limakhos-test`), so users are created through the real
+   `POST /api/auth/google` flow;
+2. creates `web/dist/index.html` as a placeholder only if there is no build (removed again afterwards);
+3. applies the D1 migrations to a fresh local state directory in the OS temp dir (`--persist-to`);
+4. starts `wrangler dev --local` on free ports (never assumes 8787) and waits for `/api/health`;
+5. runs the scenarios against the real API and WebSockets, then kills the whole wrangler/workerd tree (also
+   after a failure or Ctrl+C; Windows and Linux) and deletes the temp dir.
+
+Exit code is non-zero if any scenario fails. Flags: `--slow` (3+2 flag/alarm scenarios; blitz 3+2 is the
+shortest timed control, so they wait 182 s but run in parallel with everything else), `--only <substring>`
+(filter scenarios), `--keep` (keep the temp dir with `wrangler.log` and the local state). Env: `IDLE_MS`
+(idle time of the eviction scenario, default 12000), `STARTUP_TIMEOUT_MS` (first wasm build, default 15 min).
+Needs Node >= 22 (global `WebSocket`) and `worker-build` on `PATH`.
+
+## Deploying (one-time owner setup, then `npm run deploy`)
+
+1. **Google Cloud**: OAuth consent screen (External, scopes `openid`, `profile`); create a *Web application*
+   client ID with authorized JavaScript origins: the production domain, `https://<name>.<account>.workers.dev`,
+   `http://localhost:5173` and `http://localhost:8787`.
+2. **D1**: `npx wrangler d1 create limakhos`, put the returned id in `wrangler.toml` (`database_id`), then
+   `npx wrangler d1 migrations apply limakhos --remote`.
+3. **Client ID**: set `GOOGLE_CLIENT_ID` in `wrangler.toml` `[vars]` (public value) and build the web app with
+   `VITE_GOOGLE_CLIENT_ID` (`cd ../../web && VITE_GOOGLE_CLIENT_ID=... npm run build`, output `web/dist`, which
+   the Worker serves as static assets). Never set `GOOGLE_JWKS_OVERRIDE` outside `.dev.vars` / tests.
+4. `npx wrangler deploy` (Durable Object classes are created by the `v1` `new_sqlite_classes` migration; the
+   Free plan only allows SQLite-backed Durable Objects).
+5. Cloudflare dashboard: add a usage alert at about 70 % of the daily Durable Object rows-written limit
+   (~55 rows per game, so the 100,000/day budget holds roughly 1,800 games).
+
+## Module map
+
+Pure (native tests): `types` (DTOs), `glicko2`, `validate`, `room_logic` (room state machine), `lobby_logic`
+(matchmaking queue), `auth` (claim checks; wasm adds `verify_google_id_token`), `game_store` (pure
+`plan_game_end`; wasm adds `save_game`).
+wasm32-only glue: `api` (routes), `db` (D1 queries), `room_do`, `lobby_do`. `lib.rs` has the `#[event(fetch)]`
+entry which calls `api::handle`. See the table in `src/lib.rs`.
 
 Rule: anything with logic goes in a pure module that takes `now_ms` / ids as arguments; glue files
 only translate between `worker::*` and those pure functions.
 
-## Bundle size (skeleton, release, wasm-opt)
+## Bundle size
 
-`wrangler deploy --dry-run`: **Total Upload 390.99 KiB / gzip 104.28 KiB** (wasm 352 KB + shim 48 KB)
-vs the 3 MB compressed Free limit. This is the skeleton; `makhos-core` is mostly dead-stripped until
-the room logic uses it, so expect growth, but there is a lot of headroom as long as
-`makhos-engine` / `makhos-tb` are never added.
+Run `npx wrangler deploy --dry-run --outdir build/dryrun` for the current figure. The first (skeleton)
+build was 391 KiB / 104 KiB gzip against the 3 MB compressed Free limit; keep `makhos-engine` / `makhos-tb`
+out of the dependency tree.
 
 ## workers-rs API notes (worker 0.9.0, verified in source and, where marked, at runtime)
 
-Verified at runtime with `wrangler dev --local` (workerd 1.20261201.1): `/api/health`, DO SQLite
-`exec`, hibernating WebSocket accept + attachment + broadcast + auto-response, DO alarm, RS256
-WebCrypto verify. The DO spike lives in `src/room_do.rs`; `auth::verify_rs256` is in `src/auth.rs`.
+Verified at runtime with `wrangler dev --local` (workerd 1.20261201.1) and now covered by
+`tests/integration.mjs`: DO SQLite `exec`, hibernating WebSocket accept + attachment + broadcast +
+auto-response, DO alarm, RS256 WebCrypto verify (see `src/room_do.rs`, `auth::verify_rs256` in `src/auth.rs`).
 
 General
 * Entry: `#[worker::event(fetch)] async fn f(req: Request, env: Env, ctx: Context) -> Result<Response>`.
@@ -129,15 +161,13 @@ Cache API (JWKS caching)
   `Response::from_json(..)?.with_headers(h)`); only GET keys; the default cache is per-colo and best effort.
   `cache.delete(key, false)`. Note: under `wrangler dev --local` the cache works but is not shared with prod.
 
-RS256 verification (Google ID tokens) - recommendation
-* Use the runtime's WebCrypto, **not** a Rust RSA crate (bundle size and the 10 ms CPU limit).
-  `auth::verify_rs256(n, e, signing_input_bytes, signature_bytes)` is implemented and was verified (valid and
-  tampered signature) against a Node-generated key: it builds a JWK `{kty:RSA, alg:RS256, n, e, ext:true}`,
+RS256 verification (Google ID tokens)
+* Uses the runtime's WebCrypto, **not** a Rust RSA crate (bundle size and the 10 ms CPU limit).
+  `auth::verify_rs256(n, e, signing_input_bytes, signature_bytes)` builds a JWK `{kty:RSA, alg:RS256, n, e, ext:true}`,
   `crypto.subtle.importKey("jwk", .., {name:"RSASSA-PKCS1-v1_5", hash:"SHA-256"}, false, ["verify"])`, then
-  `subtle.verify(algo, key, sig, data)`. Remaining auth work: split the JWT, base64url-decode header/payload/signature
-  (write a tiny decoder; no crate needed), pick the key by `kid` from the JWKS (`GOOGLE_JWKS_OVERRIDE` or fetch
-  `https://www.googleapis.com/oauth2/v3/certs` through `Cache`/`Fetch`), require `alg == "RS256"`, then `auth::check_claims`.
-  Outbound fetch: `worker::Fetch::Url(url).send().await?` (`Fetch::Request(req)` for custom requests).
+  `subtle.verify(algo, key, sig, data)`. `auth::verify_google_id_token` splits the JWT, requires `alg == "RS256"`,
+  picks the key by `kid` from the JWKS (`GOOGLE_JWKS_OVERRIDE`, or Google's certs through the Cache API),
+  then runs `auth::check_claims`. Outbound fetch: `worker::Fetch::Url(url).send().await?`.
 
 Gotchas
 * Static assets: only paths in `run_worker_first` (`/api/*`, `/ws/*`) reach the Worker; any other path is served

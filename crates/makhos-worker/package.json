@@ -8,7 +8,8 @@
     "build": "worker-build --release",
     "deploy": "wrangler deploy",
     "test:unit": "cargo test",
-    "test:integration": "echo \"TODO: integration tests (tests/) not written yet\" && exit 0"
+    "test:integration": "node tests/integration.mjs",
+    "test:integration:slow": "node tests/integration.mjs --slow"
   },
   "devDependencies": {
     "wrangler": "4.171.0"

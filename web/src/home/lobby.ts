@@ -26,7 +26,7 @@ export const ONLINE_TIME_CONTROL_IDS: ReadonlyArray<string> = ["3+2", "5+3", "12
 
 export type HomeTab = "pairing" | "computer";
 export type HomeSide = Color | "random";
-export type OnlineStatus = "checking" | "online" | "offline";
+export type OnlineStatus = "unknown" | "checking" | "online" | "offline";
 
 export interface HomeViewData {
   t: Messages;
@@ -127,7 +127,8 @@ export function renderRecentGamesHtml(
 /** Markup of the lichess-style home lobby. The static board preview is mounted into `#home-board`. */
 export function renderHomeHtml(d: HomeViewData, locale: "th" | "en"): string {
   const { t, escape } = d;
-  const onlineOk = d.onlineStatus === "online";
+  // "unknown" (not probed yet, e.g. a remembered pairing tab) keeps the tiles usable; starting a game reports failures.
+  const onlineOk = d.onlineStatus === "online" || d.onlineStatus === "unknown";
   const pairingTiles = LOBBY_TIME_CONTROLS.filter((tc) => ONLINE_TIME_CONTROL_IDS.includes(tc.id));
   const tiles =
     d.tab === "pairing"

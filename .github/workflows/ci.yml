@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, "phase-*"]
+    branches: [master, "phase-*", "feat/*"]
   pull_request:
 
 jobs:
@@ -30,3 +30,45 @@ jobs:
       - name: Run frontend tests
         working-directory: web
         run: npm test
+
+  worker:
+    name: Cloudflare Worker (unit + integration)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: crates/makhos-worker
+    env:
+      # Keep in sync with the `worker` crate version in crates/makhos-worker/Cargo.toml.
+      WORKER_BUILD_VERSION: "0.9.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache cargo build output (worker crate has its own workspace and lockfile)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/makhos-worker -> target
+      - name: Cache worker-build binary
+        id: worker-build-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/worker-build
+          key: worker-build-${{ runner.os }}-${{ env.WORKER_BUILD_VERSION }}
+      - name: Install worker-build
+        if: steps.worker-build-cache.outputs.cache-hit != 'true'
+        run: cargo install worker-build --locked --version "$WORKER_BUILD_VERSION"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/makhos-worker/package-lock.json
+      - name: Native unit tests
+        run: cargo test
+      - name: Type-check the wasm32 glue
+        run: cargo check --target wasm32-unknown-unknown
+      - name: Install wrangler
+        run: npm ci
+      - name: Integration tests (wrangler dev --local, fresh D1, incl. 3+2 flag scenarios)
+        run: npm run test:integration:slow

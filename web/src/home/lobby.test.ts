@@ -56,6 +56,11 @@ describe("home lobby", () => {
     expect(offline).not.toContain('data-home-level');
     const online = renderHomeHtml(data({ tab: "pairing", onlineStatus: "online" }), "en");
     expect(online).not.toContain("disabled");
+    // Not probed yet (no API request on plain home page load): tiles stay usable, no alert.
+    const unknown = renderHomeHtml(data({ tab: "pairing", onlineStatus: "unknown" }), "en");
+    expect(unknown).not.toContain("disabled");
+    expect(unknown).not.toContain(MESSAGES.en.homeOnlineOffline);
+    expect(unknown).not.toContain(MESSAGES.en.homeOnlineChecking);
   });
 
   it("shows an empty state or analyzable recent games", () => {

@@ -1,28 +1,30 @@
 //! Limakhos Cloudflare Workers backend. See `docs/cloudflare-migration.md` (spec) and this
 //! crate's `README.md` (commands + workers-rs API notes).
 //!
-//! # Module map and ownership
+//! # Module map
 //!
 //! Pure modules (no `worker` dependency, always compiled, `cargo test` natively):
 //!
 //! | module | status | purpose |
 //! |---|---|---|
-//! | [`types`] | done (Phase A) | wire DTOs + internal DO messages |
-//! | [`glicko2`] | done (Phase A) | rating maths |
-//! | [`validate`] | done (Phase A) | username validation, session token helpers |
-//! | [`room_logic`] | stub (room agent) | pure room state machine: moves, clocks, flag, resign, snapshot |
-//! | [`lobby_logic`] | stub (lobby agent) | pure matchmaking queue / open-room list |
-//! | [`auth`] | stub (auth agent) | pure JWT claim checks + (wasm only) JWKS fetch / RS256 verify |
-//! | [`game_store`] | stub (room agent) | pure rating-update plan + (wasm only) game-end D1 batch |
+//! | [`types`] | done | wire DTOs (REST + WebSocket) and internal Worker/DO messages |
+//! | [`glicko2`] | done | Glicko-2 rating maths |
+//! | [`validate`] | done | username validation, session token helpers |
+//! | [`room_logic`] | done | pure room state machine: seats, moves, clocks, flag, resign, snapshots, cleanup timing |
+//! | [`lobby_logic`] | done | pure matchmaking queue and open-room list |
+//! | [`auth`] | done | pure JWT claim checks and username suggestions; wasm only: JWKS fetch/cache and RS256 verification via WebCrypto |
+//! | [`game_store`] | done | pure game-end plan (rating updates); wasm only: the atomic D1 `batch` that archives a game |
 //!
 //! wasm32-only glue (these modules `use worker::*`; not compiled natively):
 //!
 //! | module | status | purpose |
 //! |---|---|---|
-//! | `api` | stub (api agent) | Worker HTTP routes (`/api/*`, `/ws/*`) |
-//! | `db` | stub (api agent) | D1 queries (users, sessions, games, leaderboard) |
-//! | `room_do` | spike placeholder (room agent) | `RoomDO` Durable Object glue |
-//! | `lobby_do` | stub (lobby agent) | `LobbyDO` Durable Object glue |
+//! | `api` | done | Worker HTTP routes (`/api/*`) and the `/ws/room/:id` upgrade forwarder |
+//! | `db` | done | D1 queries: users, sessions, leaderboard, games |
+//! | `room_do` | done | `RoomDO`: one hibernating-WebSocket Durable Object per game, DO SQLite storage, alarms |
+//! | `lobby_do` | done | `LobbyDO`: singleton matchmaking queue and open-room list |
+//!
+//! Integration tests live in `tests/integration.mjs` (see the crate `README.md`).
 
 pub mod auth;
 pub mod game_store;
