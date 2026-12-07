@@ -306,3 +306,17 @@
 .makhos-piece .piece-svg.is-flat {
   filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
 }
+
+/* Premove: lichess-style blue tint on the queued squares */
+.makhos-square.is-premove::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 30, 85, 0.5);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.makhos-board.is-premovable .makhos-square {
+  cursor: pointer;
+}

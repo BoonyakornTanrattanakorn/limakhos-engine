@@ -6,6 +6,7 @@ import {
   squareToRowCol,
 } from "./coords";
 import { renderPieceSvg } from "./pieces";
+import { canQueuePremove, type Premove } from "./premove";
 import type { PieceSet } from "../ui/prefs";
 
 export interface BoardArrow {
@@ -43,9 +44,15 @@ export interface BoardState {
   showLegalMoves?: boolean;
   /** Slide animation duration in ms; 0 disables sliding (default 300). */
   animationMs?: number;
+  /** While the board is not interactive, this side may queue a single premove. */
+  premoveColor?: Color | null;
+  /** The currently queued premove (drawn on the board). */
+  premove?: Premove | null;
 }
 
 export type OnMoveSelected = (move: MoveDto) => void;
+/** Called with a new premove, or `null` when the user cancels the queued one. */
+export type OnPremove = (premove: Premove | null) => void;
 
 interface LogicalCell {
   row: number;
@@ -82,6 +89,9 @@ export class MakhosBoard {
 
   /** Current multi-step prefix selected by the user (e.g. `[5]` or `[5, 14]`). */
   private selectedPrefix: number[] = [];
+  /** Origin of a premove the user is currently choosing a destination for. */
+  private premoveFrom: number | null = null;
+  private onPremove: OnPremove | null = null;
   private dragging: {
     sq: number;
     el: HTMLDivElement;
@@ -129,6 +139,10 @@ export class MakhosBoard {
     this.render();
   }
 
+  setPremoveHandler(handler: OnPremove | null): void {
+    this.onPremove = handler;
+  }
+
   /** Slide the piece of the last move from its origin on the next render (opponent / scripted moves). */
   animateNextMove(): void {
     this.animateNext = true;
@@ -139,6 +153,9 @@ export class MakhosBoard {
       (next.pieces !== undefined && next.pieces !== this.state.pieces) ||
       (next.legalMoves !== undefined && next.legalMoves !== this.state.legalMoves);
     this.state = { ...this.state, ...next };
+    if (positionChanged || !this.state.premoveColor) {
+      this.premoveFrom = null;
+    }
     if (positionChanged) {
       this.selectedPrefix = [];
       if (this.dragging) {
@@ -195,6 +212,7 @@ export class MakhosBoard {
   private handleGridPointerDown = (ev: PointerEvent): void => {
     // Right-click starts a square mark or arrow annotation
     if (ev.button === 2) {
+      this.cancelPremove();
       const cell = this.logicalCellFromClientPoint(ev.clientX, ev.clientY);
       if (!cell) return;
       this.rightDrawing = {
@@ -211,13 +229,17 @@ export class MakhosBoard {
     if (this.userCircles.length > 0 || this.userArrows.length > 0) {
       this.userCircles = [];
       this.userArrows = [];
-      if (!this.state.interactive) {
+      if (!this.state.interactive && !this.state.premoveColor) {
         this.renderArrows();
         return;
       }
+      this.renderArrows();
     }
 
-    if (!this.state.interactive) return;
+    if (!this.state.interactive) {
+      this.handlePremovePointerDown(ev);
+      return;
+    }
 
     const sq = this.squareFromClientPoint(ev.clientX, ev.clientY);
     if (sq === null) {
@@ -273,6 +295,50 @@ export class MakhosBoard {
     }
   };
 
+  private cancelPremove(): void {
+    const had = this.premoveFrom !== null || Boolean(this.state.premove);
+    this.premoveFrom = null;
+    if (this.state.premove) this.onPremove?.(null);
+    if (had) this.render();
+  }
+
+  /** Premove selection while it is the opponent's turn: click or drag one of our pieces somewhere. */
+  private handlePremovePointerDown(ev: PointerEvent): void {
+    const color = this.state.premoveColor;
+    if (!color) return;
+    const sq = this.squareFromClientPoint(ev.clientX, ev.clientY);
+    const own = sq !== null && this.state.pieces.some((p) => p.square === sq && p.color === color);
+
+    if (sq !== null && !own && this.premoveFrom !== null) {
+      this.tryQueuePremove(this.premoveFrom, sq);
+      return;
+    }
+    if (this.state.premove) this.onPremove?.(null);
+    if (sq !== null && own) {
+      this.premoveFrom = sq;
+      this.render();
+      const pieceEl = this.piecesLayer.querySelector<HTMLDivElement>(`[data-square="${sq}"]`);
+      if (pieceEl) {
+        this.dragging = { sq, el: pieceEl, pointerId: ev.pointerId };
+        pieceEl.classList.add("is-dragging");
+        this.moveDraggedPiece(ev.clientX, ev.clientY);
+      }
+      return;
+    }
+    this.premoveFrom = null;
+    this.render();
+  }
+
+  private tryQueuePremove(from: number, to: number): void {
+    const color = this.state.premoveColor;
+    this.premoveFrom = null;
+    if (color && canQueuePremove(this.state.pieces, color, from, to)) {
+      this.onPremove?.({ from, to });
+    } else {
+      this.render();
+    }
+  }
+
   private handlePointerMove = (ev: PointerEvent): void => {
     if (!this.dragging || ev.pointerId !== this.dragging.pointerId) return;
     this.moveDraggedPiece(ev.clientX, ev.clientY);
@@ -303,6 +369,14 @@ export class MakhosBoard {
     this.dragging = null;
 
     const dropSq = this.squareFromClientPoint(ev.clientX, ev.clientY);
+    if (!this.state.interactive && this.state.premoveColor) {
+      if (dropSq !== null && dropSq !== sq) {
+        this.tryQueuePremove(sq, dropSq);
+      } else {
+        this.render();
+      }
+      return;
+    }
     if (dropSq === null || dropSq === sq) {
       this.render();
       return;
@@ -411,6 +485,10 @@ export class MakhosBoard {
 
   private render(): void {
     this.boardFrame.classList.toggle("is-interactive", this.state.interactive);
+    this.boardFrame.classList.toggle(
+      "is-premovable",
+      !this.state.interactive && Boolean(this.state.premoveColor),
+    );
     this.renderGrid();
     this.renderPieces();
     this.renderArrows();
@@ -455,6 +533,13 @@ export class MakhosBoard {
           }
           if (sq === selectedSq || this.selectedPrefix.includes(sq)) {
             cell.classList.add("is-selected");
+          }
+          if (
+            this.premoveFrom === sq ||
+            this.state.premove?.from === sq ||
+            this.state.premove?.to === sq
+          ) {
+            cell.classList.add("is-premove");
           }
           if (this.state.interactive && movableFrom.has(sq)) {
             cell.classList.add("is-movable-square");

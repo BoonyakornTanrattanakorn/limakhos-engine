@@ -21,6 +21,8 @@ export interface UiPrefs {
   highlightLastMove: boolean;
   /** Show dots on legal destination squares of the selected piece. */
   showLegalMoves: boolean;
+  /** Allow queueing one premove while the opponent is to move. */
+  premove: boolean;
 }
 
 export const LS_UI_PREFS_KEY = "limakhos_ui_prefs_v1";
@@ -62,6 +64,7 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   animation: "normal",
   highlightLastMove: true,
   showLegalMoves: true,
+  premove: true,
 };
 
 function isUiTheme(value: unknown): value is UiTheme {
@@ -114,6 +117,7 @@ export function normalizePrefs(raw: Partial<Record<keyof UiPrefs, unknown>>): Ui
     animation: isAnimationSpeed(raw.animation) ? raw.animation : d.animation,
     highlightLastMove: pickBool(raw.highlightLastMove, d.highlightLastMove),
     showLegalMoves: pickBool(raw.showLegalMoves, d.showLegalMoves),
+    premove: pickBool(raw.premove, d.premove),
   };
 }
 

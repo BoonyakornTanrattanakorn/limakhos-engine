@@ -55,6 +55,7 @@ describe("ui prefs", () => {
       animation: "normal",
       highlightLastMove: true,
       showLegalMoves: true,
+      premove: true,
     });
 
     expect(BOARD_THEMES).toEqual([
@@ -129,6 +130,7 @@ describe("ui prefs", () => {
       animation: "slow",
       highlightLastMove: false,
       showLegalMoves: false,
+      premove: false,
     };
 
     saveUiPrefs(custom);

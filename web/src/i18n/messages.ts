@@ -295,6 +295,7 @@ export interface Messages {
   customTimeControl: string;
   incrementShort: string;
   closeLabel: string;
+  premoveToggle: string;
 }
 
 export const MESSAGES: Record<Locale, Messages> = {
@@ -602,6 +603,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     customTimeControl: "Custom time control",
     incrementShort: "increment",
     closeLabel: "Close",
+    premoveToggle: "Premove (queue a move on the opponent's turn)",
   },
   th: {
     appTitle: "Limakhos",
@@ -907,5 +909,6 @@ export const MESSAGES: Record<Locale, Messages> = {
     customTimeControl: "ตั้งเวลาเอง",
     incrementShort: "เวลาเพิ่ม",
     closeLabel: "ปิด",
+    premoveToggle: "เดินล่วงหน้า (เดินระหว่างตาคู่ต่อสู้)",
   },
 };

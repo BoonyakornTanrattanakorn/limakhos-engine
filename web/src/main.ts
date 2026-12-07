@@ -45,6 +45,7 @@ import {
   parseTimeControlId,
   type TimeControl,
 } from "./play/timeControl";
+import { resolvePremove, type Premove } from "./board/premove";
 import { MakhosBoard, type BoardArrow, type BoardBadge, type BoardState } from "./board/MakhosBoard";
 import {
   AnalysisCancelledError,
@@ -297,6 +298,8 @@ class LimakhosApp {
   private lastAnalysisRunThreads = this.analysisThreads;
   private lastAnalysisCanResume = false;
   private aiThinking = false;
+  /** One queued premove (made while the opponent is to move). */
+  private premove: Premove | null = null;
 
   private timeline: HistoryEntry[] = [];
   private cursor = 0;
@@ -1083,6 +1086,16 @@ class LimakhosApp {
                     ></button>
                   </div>
                   <div class="theme-toggle-row">
+                    <span>${t.premoveToggle}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked="${this.prefs.premove}"
+                      class="li-switch ${this.prefs.premove ? "is-on" : ""}"
+                      id="btn-premove"
+                    ></button>
+                  </div>
+                  <div class="theme-toggle-row">
                     <span>${t.numbersToggle}</span>
                     <button
                       type="button"
@@ -1285,6 +1298,7 @@ class LimakhosApp {
       },
       (mv) => void this.handleUserMove(mv),
     );
+    this.board.setPremoveHandler((pm) => this.setPremove(pm));
     this.boardMount.addEventListener(
       "pointerdown",
       () => {
@@ -1821,6 +1835,7 @@ class LimakhosApp {
       ["#btn-sound", this.prefs.sound],
       ["#btn-highlight", this.prefs.highlightLastMove],
       ["#btn-legal", this.prefs.showLegalMoves],
+      ["#btn-premove", this.prefs.premove],
     ];
     for (const [sel, on] of switches) {
       const el = this.root.querySelector<HTMLButtonElement>(sel);
@@ -2033,6 +2048,13 @@ class LimakhosApp {
 
     this.root.querySelector("#btn-legal")?.addEventListener("click", () => {
       this.updatePrefs({ showLegalMoves: !this.prefs.showLegalMoves });
+      this.syncSettingsPopover();
+      this.syncBoard();
+    });
+
+    this.root.querySelector("#btn-premove")?.addEventListener("click", () => {
+      this.updatePrefs({ premove: !this.prefs.premove });
+      if (!this.prefs.premove) this.premove = null;
       this.syncSettingsPopover();
       this.syncBoard();
     });
@@ -2258,6 +2280,7 @@ class LimakhosApp {
     this.cancelAnalysis();
     this.forcedOutcome = null;
     this.aiThinking = false;
+    this.premove = null;
     this.lastAnalysis = null;
     this.lastAnalysisMs = 0;
     this.gameRecorded = false;
@@ -2448,6 +2471,7 @@ class LimakhosApp {
     this.refreshPanels();
     void this.triggerAnalysisIfEnabled();
     void this.maybeTriggerAiTurn();
+    this.schedulePremoveExecution();
   }
 
   private async maybeTriggerAiTurn(): Promise<void> {
@@ -2940,6 +2964,10 @@ class LimakhosApp {
         this.closeCreateGameDialog();
         handled = true;
       }
+      if (this.premove) {
+        this.setPremove(null);
+        handled = true;
+      }
       if (this.openNavMenu !== null) {
         this.openNavMenu = null;
         this.navOpenedByHover = false;
@@ -3251,6 +3279,7 @@ class LimakhosApp {
     }
     this.stopClock();
     this.clearResignConfirm(false);
+    this.premove = null;
     this.onlineRoomId = null;
     this.onlineRole = null;
     this.onlineState = null;
@@ -3362,6 +3391,7 @@ class LimakhosApp {
 
     this.syncBoard();
     this.refreshPanels();
+    this.schedulePremoveExecution();
   }
 
   // --- Rendering ---
@@ -3457,8 +3487,49 @@ class LimakhosApp {
     };
   }
 
+  /** The side that may queue a premove right now (game on, opponent to move), if any. */
+  private premoveSide(): Color | null {
+    if (!this.prefs.premove || this.reviewActive || !this.currentSnapshot) return null;
+    if (this.effectiveOutcome().type !== "ongoing" || !this.isAtLatestPly()) return null;
+    if (this.mode === "ai") {
+      return this.currentSnapshot.side_to_move !== this.humanColor ? this.humanColor : null;
+    }
+    if (this.mode === "online") {
+      const role = this.onlineRole;
+      if (!this.onlineState || this.onlineState.status !== "active") return null;
+      if (role !== "light" && role !== "dark") return null;
+      return this.onlineState.side_to_move !== role ? role : null;
+    }
+    return null;
+  }
+
+  private setPremove(pm: Premove | null): void {
+    this.premove = pm;
+    this.board?.setState({ premove: pm, premoveColor: this.premoveSide() });
+  }
+
+  private schedulePremoveExecution(): void {
+    if (!this.premove) return;
+    window.setTimeout(() => void this.executePremove(), 90);
+  }
+
+  /** Play the queued premove once it is our turn; illegal premoves (e.g. a capture is now mandatory) are dropped. */
+  private async executePremove(): Promise<void> {
+    const pm = this.premove;
+    if (!pm || !this.currentSnapshot || !this.canHumanMoveNow()) return;
+    this.premove = null;
+    const move = resolvePremove(pm, this.currentSnapshot.legal_moves);
+    if (!move) {
+      this.syncBoard();
+      return;
+    }
+    await this.handleUserMove(move);
+  }
+
   private syncBoard(): void {
     if (!this.board) return;
+    const premoveSide = this.premoveSide();
+    if (this.premove && !premoveSide && !this.canHumanMoveNow()) this.premove = null;
     const change = this.detectBoardChange();
     if (this.trainerAnimateNext || change?.forward) {
       this.trainerAnimateNext = false;
@@ -3475,6 +3546,8 @@ class LimakhosApp {
       lastMove: this.timeline[this.cursor]?.lastMove ?? null,
       arrows: this.computeBoardArrows(),
       badge: this.computeReviewBadge(),
+      premoveColor: premoveSide,
+      premove: premoveSide ? this.premove : null,
       ...this.boardViewPrefs(),
     });
     if (change && !this.reviewActive) {
