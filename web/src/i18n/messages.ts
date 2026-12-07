@@ -1,5 +1,18 @@
 export type Locale = "th" | "en";
 
+/** Move-quality categories used by Game Review (kept in sync with `review/classify.ts`). */
+export type ReviewClassKey =
+  | "brilliant"
+  | "great"
+  | "best"
+  | "excellent"
+  | "good"
+  | "book"
+  | "inaccuracy"
+  | "mistake"
+  | "blunder"
+  | "forced";
+
 export interface Messages {
   appTitle: string;
   subtitle: string;
@@ -155,6 +168,34 @@ export interface Messages {
   engineLoading: string;
   engineLoadError: string;
   retry: string;
+  reviewTitle: string;
+  reviewOpen: string;
+  reviewClose: string;
+  reviewToolItem: string;
+  reviewPdnButton: string;
+  reviewRunning: string;
+  reviewCancel: string;
+  reviewRerun: string;
+  reviewDepthLabel: string;
+  reviewPresetQuick: string;
+  reviewPresetStandard: string;
+  reviewPresetDeep: string;
+  reviewNeedMoves: string;
+  reviewGameOngoing: string;
+  reviewFailed: string;
+  reviewAccuracy: string;
+  reviewMoves: string;
+  reviewGraph: string;
+  reviewBestMove: string;
+  reviewBestWas: string;
+  reviewShowBest: string;
+  reviewBackToMove: string;
+  reviewStartPosition: string;
+  reviewFinalPosition: string;
+  reviewSelectMove: string;
+  reviewEvalLabel: string;
+  reviewClass: Record<ReviewClassKey, string>;
+  reviewClassHint: Record<ReviewClassKey, string>;
 }
 
 export const MESSAGES: Record<Locale, Messages> = {
@@ -313,6 +354,56 @@ export const MESSAGES: Record<Locale, Messages> = {
     engineLoading: "Loading engine...",
     engineLoadError: "Engine failed to load",
     retry: "Retry",
+    reviewTitle: "Game Review",
+    reviewOpen: "Game Review",
+    reviewClose: "Close review",
+    reviewToolItem: "Game Review",
+    reviewPdnButton: "Review game",
+    reviewRunning: "Analysing positions...",
+    reviewCancel: "Cancel",
+    reviewRerun: "Re-run",
+    reviewDepthLabel: "Depth",
+    reviewPresetQuick: "Quick",
+    reviewPresetStandard: "Standard",
+    reviewPresetDeep: "Deep",
+    reviewNeedMoves: "Play or import a game with at least one move first.",
+    reviewGameOngoing: "Finish the game first, or use Analysis Board to review a game in progress.",
+    reviewFailed: "Game review failed",
+    reviewAccuracy: "Accuracy",
+    reviewMoves: "moves",
+    reviewGraph: "Evaluation graph (click to jump to a move)",
+    reviewBestMove: "Best move",
+    reviewBestWas: "Best was",
+    reviewShowBest: "Show best move",
+    reviewBackToMove: "Back to the move",
+    reviewStartPosition: "Starting position",
+    reviewFinalPosition: "Final position",
+    reviewSelectMove: "Select a move to see its rating.",
+    reviewEvalLabel: "Eval",
+    reviewClass: {
+      brilliant: "Brilliant",
+      great: "Great",
+      best: "Best",
+      excellent: "Excellent",
+      good: "Good",
+      book: "Book",
+      inaccuracy: "Inaccuracy",
+      mistake: "Mistake",
+      blunder: "Blunder",
+      forced: "Forced",
+    },
+    reviewClassHint: {
+      brilliant: "A sacrifice that works out",
+      great: "The only move that keeps the position",
+      best: "The engine's top choice",
+      excellent: "Almost as good as the best move",
+      good: "A solid move",
+      book: "Known opening theory",
+      inaccuracy: "Gives up a little advantage",
+      mistake: "Gives up a significant advantage",
+      blunder: "A serious error that swings the game",
+      forced: "The only legal move",
+    },
   },
   th: {
     appTitle: "Limakhos",
@@ -469,5 +560,55 @@ export const MESSAGES: Record<Locale, Messages> = {
     engineLoading: "กำลังโหลดเอนจิน...",
     engineLoadError: "โหลดเอนจินไม่สำเร็จ",
     retry: "ลองใหม่",
+    reviewTitle: "วิเคราะห์เกม",
+    reviewOpen: "วิเคราะห์เกม",
+    reviewClose: "ปิดการวิเคราะห์",
+    reviewToolItem: "วิเคราะห์เกม",
+    reviewPdnButton: "วิเคราะห์เกมนี้",
+    reviewRunning: "กำลังวิเคราะห์ตำแหน่ง...",
+    reviewCancel: "ยกเลิก",
+    reviewRerun: "วิเคราะห์ใหม่",
+    reviewDepthLabel: "ความลึก",
+    reviewPresetQuick: "เร็ว",
+    reviewPresetStandard: "มาตรฐาน",
+    reviewPresetDeep: "ลึก",
+    reviewNeedMoves: "เล่นหรือนำเข้าเกมที่มีอย่างน้อยหนึ่งตาก่อน",
+    reviewGameOngoing: "เล่นเกมให้จบก่อน หรือใช้กระดานวิเคราะห์เพื่อดูเกมที่กำลังเล่นอยู่",
+    reviewFailed: "วิเคราะห์เกมไม่สำเร็จ",
+    reviewAccuracy: "ความแม่นยำ",
+    reviewMoves: "ตา",
+    reviewGraph: "กราฟค่าประเมิน (คลิกเพื่อไปยังตาที่ต้องการ)",
+    reviewBestMove: "ตาที่ดีที่สุด",
+    reviewBestWas: "ตาที่ดีที่สุดคือ",
+    reviewShowBest: "แสดงตาที่ดีที่สุด",
+    reviewBackToMove: "กลับไปที่ตานี้",
+    reviewStartPosition: "ตำแหน่งเริ่มต้น",
+    reviewFinalPosition: "ตำแหน่งสุดท้าย",
+    reviewSelectMove: "เลือกตาเดินเพื่อดูผลการประเมิน",
+    reviewEvalLabel: "ค่าประเมิน",
+    reviewClass: {
+      brilliant: "ยอดเยี่ยม",
+      great: "ดีมาก",
+      best: "ดีที่สุด",
+      excellent: "ยอดเยี่ยมรองลงมา",
+      good: "ดี",
+      book: "ตำราเปิดหมาก",
+      inaccuracy: "ไม่แม่นยำ",
+      mistake: "พลาด",
+      blunder: "พลาดหนัก",
+      forced: "จำเป็นต้องเดิน",
+    },
+    reviewClassHint: {
+      brilliant: "เสียสละหมากแล้วได้ผลลัพธ์ที่ดีกว่า",
+      great: "ตาเดียวที่รักษาสถานการณ์ไว้ได้",
+      best: "ตัวเลือกอันดับหนึ่งของเอนจิน",
+      excellent: "เกือบดีเท่าตาที่ดีที่สุด",
+      good: "ตาเดินที่มั่นคง",
+      book: "อยู่ในตำราเปิดหมาก",
+      inaccuracy: "เสียเปรียบเล็กน้อย",
+      mistake: "เสียเปรียบอย่างมีนัยสำคัญ",
+      blunder: "พลาดร้ายแรงที่พลิกเกม",
+      forced: "มีทางเดินที่ถูกกติกาเพียงทางเดียว",
+    },
   },
 };

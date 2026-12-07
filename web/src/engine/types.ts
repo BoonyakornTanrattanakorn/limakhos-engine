@@ -59,6 +59,27 @@ export interface AnalysisResult {
   lines: AnalysisLine[];
 }
 
+export interface ScoredMove extends MoveDto {
+  /** Search score in centipawns from the mover's perspective. */
+  score_cp: number;
+  mate_in: number | null;
+  pv_notations: string[];
+  /** Lowest material balance (mover minus opponent) relative to the root along the first plies. */
+  material_trough: number;
+  /** Relative material balance at the end of the inspected continuation. */
+  material_end: number;
+}
+
+export interface MoveScoresResult {
+  depth: number;
+  nodes: number;
+  legal_count: number;
+  side_to_move: Color;
+  outcome: GameOutcome;
+  /** Best move first. */
+  moves: ScoredMove[];
+}
+
 export interface AnalysisProgress {
   ok: "progress";
   depth: number;
@@ -80,6 +101,15 @@ export type WasmRequest =
       root_moves?: string[];
       resume?: boolean;
     }
+  | {
+      cmd: "score_moves";
+      fen: string;
+      max_depth?: number;
+      max_nodes?: number;
+      max_time_ms?: number;
+      history_hashes?: string[];
+      moves?: string[];
+    }
   | { cmd: "ai_move"; fen: string; level: number; seed?: number; history_hashes?: string[] }
   | {
       cmd: "export_pdn";
@@ -96,6 +126,7 @@ export type WasmResponse =
   | ({ ok: "snapshot" } & PositionSnapshot)
   | { ok: "move_applied"; notation: string; applied: MoveDto; snapshot: PositionSnapshot }
   | ({ ok: "analysis" } & AnalysisResult)
+  | ({ ok: "move_scores" } & MoveScoresResult)
   | { ok: "ai_move"; chosen: MoveDto | null; analysis: AnalysisResult }
   | { ok: "pdn"; pdn: string }
   | {

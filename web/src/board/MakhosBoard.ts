@@ -16,6 +16,13 @@ export interface BoardArrow {
   width?: number;
 }
 
+/** Small round label drawn over the top-right corner of a square (e.g. a move-quality mark). */
+export interface BoardBadge {
+  square: number;
+  label: string;
+  color: string;
+}
+
 export interface BoardState {
   pieces: PieceDto[];
   legalMoves: MoveDto[];
@@ -26,6 +33,7 @@ export interface BoardState {
   interactive: boolean;
   lastMove?: { from: number; to: number; path?: number[] } | null;
   arrows?: BoardArrow[];
+  badge?: BoardBadge | null;
 }
 
 export type OnMoveSelected = (move: MoveDto) => void;
@@ -529,7 +537,7 @@ export class MakhosBoard {
     }
 
     this.svgLayer.innerHTML = "";
-    if (arrows.length === 0 && this.userCircles.length === 0) return;
+    if (arrows.length === 0 && this.userCircles.length === 0 && !this.state.badge) return;
 
     const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     this.svgLayer.appendChild(defs);
@@ -624,5 +632,36 @@ export class MakhosBoard {
       group.appendChild(path);
       this.svgLayer.appendChild(group);
     });
+
+    this.renderBadge();
+  }
+
+  private renderBadge(): void {
+    const badge = this.state.badge;
+    if (!badge) return;
+    const center = this.cellCenterSvg(squareToRowCol(badge.square));
+    const cx = center.x + 33;
+    const cy = center.y - 33;
+    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    group.setAttribute("class", "makhos-badge");
+    const disc = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    disc.setAttribute("cx", String(cx));
+    disc.setAttribute("cy", String(cy));
+    disc.setAttribute("r", "20");
+    disc.setAttribute("fill", badge.color);
+    disc.setAttribute("stroke", "#fff");
+    disc.setAttribute("stroke-width", "3");
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", String(cx));
+    text.setAttribute("y", String(cy + 1));
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("dominant-baseline", "central");
+    text.setAttribute("fill", "#fff");
+    text.setAttribute("font-weight", "800");
+    text.setAttribute("font-size", badge.label.length > 1 ? "22" : "26");
+    text.setAttribute("font-family", "system-ui, sans-serif");
+    text.textContent = badge.label;
+    group.append(disc, text);
+    this.svgLayer.appendChild(group);
   }
 }

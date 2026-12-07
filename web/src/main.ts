@@ -1,11 +1,12 @@
 import "./styles/app.css";
 import "./styles/board.css";
+import "./styles/review.css";
 import {
   BLACK_FIRST_START_FEN,
   WHITE_FIRST_START_FEN,
   parseFenForDisplay,
 } from "./board/coords";
-import { MakhosBoard, type BoardArrow } from "./board/MakhosBoard";
+import { MakhosBoard, type BoardArrow, type BoardBadge } from "./board/MakhosBoard";
 import {
   AnalysisCancelledError,
   MakhosEngineClient,
@@ -19,6 +20,23 @@ import type {
   PositionSnapshot,
 } from "./engine/types";
 import { MESSAGES, type Locale } from "./i18n/messages";
+import { MOVE_CLASS_GLYPH } from "./review/classify";
+import {
+  MOVE_CLASS_COLORS,
+  classIconHtml,
+  plyFromGraphFraction,
+  renderEvalGraphSvg,
+  renderMoveCardHtml,
+  renderSummaryHtml,
+} from "./review/panel";
+import {
+  REVIEW_PRESETS,
+  ReviewCancelledError,
+  formatPositionEval,
+  runGameReview,
+  type GameReview,
+  type ReviewPreset,
+} from "./review/review";
 import {
   OnlineClient,
   type GameSummary,
@@ -46,7 +64,7 @@ import {
 
 type PlayMode = "analysis" | "ai" | "local" | "online" | "basics" | "puzzles" | "practice";
 type NavMenuGroup = "play" | "learn" | "tools";
-type ToolMenuItem = "analysis" | "opening" | "import";
+type ToolMenuItem = "analysis" | "opening" | "import" | "review";
 
 interface TimeControlOption {
   id: string;
@@ -212,6 +230,16 @@ class LimakhosApp {
   private resignConfirmTimer: number | null = null;
   private toastMessage = "";
 
+  // Game Review state
+  private reviewActive = false;
+  private reviewStatus: "idle" | "running" | "done" | "error" = "idle";
+  private reviewPresetId: ReviewPreset["id"] = "standard";
+  private reviewProgress = { done: 0, total: 0 };
+  private reviewError: string | null = null;
+  private review: GameReview | null = null;
+  private reviewSeq = 0;
+  private reviewPrevAnalysisEnabled = true;
+
   // Online multiplayer state
   private authToken: string | null = localStorage.getItem(LS_TOKEN_KEY);
   private authUser: UserRecord | null = null;
@@ -268,6 +296,7 @@ class LimakhosApp {
   private onlinePanelEl: HTMLElement | null = null;
   private studyPanelEl: HTMLElement | null = null;
   private analysisPanelEl!: HTMLElement;
+  private reviewPanelEl!: HTMLElement;
   private openingPanelEl: HTMLElement | null = null;
   private fenPanelEl!: HTMLElement;
   private movesPanelEl!: HTMLElement;
@@ -504,6 +533,7 @@ class LimakhosApp {
   }
 
   private shouldShowEvalBar(): boolean {
+    if (this.reviewActive) return true;
     if (!this.analysisEnabled) return false;
     if (this.mode === "puzzles" || this.mode === "basics") return false;
     if (this.mode === "online" && this.onlineState?.status === "active") return false;
@@ -523,13 +553,41 @@ class LimakhosApp {
     });
     this.root.querySelectorAll<HTMLButtonElement>("[data-nav-tool]").forEach((btn) => {
       const tool = btn.dataset.navTool as ToolMenuItem;
-      btn.classList.toggle("is-active", this.mode === "analysis" && this.activeToolItem === tool);
+      btn.classList.toggle(
+        "is-active",
+        tool === "review"
+          ? this.reviewActive
+          : this.mode === "analysis" && this.activeToolItem === tool && !this.reviewActive,
+      );
     });
   }
 
   private async selectToolItem(tool: ToolMenuItem): Promise<void> {
     this.openNavMenu = null;
     this.navOpenedByHover = false;
+    if (tool === "review") {
+      this.syncNavMenus();
+      if (this.reviewActive) return;
+      if (this.mode === "analysis" || this.mode === "ai" || this.mode === "local") {
+        const opened = await this.openReview();
+        // Nothing to review yet on the analysis board: send the user to the import box.
+        if (!opened && this.mode === "analysis" && this.timeline.length < 2) {
+          void this.selectToolItem("import");
+        }
+      } else {
+        await this.selectToolItem("import");
+        this.showToast(this.t().reviewNeedMoves);
+      }
+      return;
+    }
+    if (this.reviewActive) {
+      this.resetReviewState();
+      if (this.mode === "analysis") {
+        this.syncBoard();
+        this.refreshPanels();
+        void this.triggerAnalysisIfEnabled();
+      }
+    }
     this.activeToolItem = tool;
     const targetTab: "opening" | "fen" = tool === "import" ? "fen" : "opening";
 
@@ -572,6 +630,7 @@ class LimakhosApp {
     }
     this.leaveOnlineRoom(false);
     this.clearResignConfirm(false);
+    this.resetReviewState();
     this.cancelAnalysis();
     this.initialBootCancelled = true;
     this.mode = nextMode;
@@ -697,6 +756,10 @@ class LimakhosApp {
           <button type="button" role="menuitem" class="nav-dropdown-item ${isToolsGroup && this.activeToolItem === "import" ? "is-active" : ""}" data-nav-tool="import">
             ${ICONS.import}
             <span>${escapeHtml(t.toolImportGame)}</span>
+          </button>
+          <button type="button" role="menuitem" class="nav-dropdown-item ${this.reviewActive ? "is-active" : ""}" data-nav-tool="review">
+            ${ICONS.review}
+            <span>${escapeHtml(t.reviewToolItem)}</span>
           </button>
         </div>
       </div>
@@ -905,6 +968,7 @@ class LimakhosApp {
                     <button type="button" class="li-btn is-sm" id="btn-load-fen" ${this.mode === "online" ? "disabled" : ""}>${t.loadFen}</button>
                     <button type="button" class="li-btn is-sm" id="btn-copy-pdn">${ICONS.copy} <span>${t.exportPdn}</span></button>
                     <button type="button" class="li-btn is-sm" id="btn-import-pdn" ${this.mode === "online" ? "disabled" : ""}>${t.importPdn}</button>
+                    <button type="button" class="li-btn is-sm is-primary" id="btn-review-pdn" ${this.mode === "online" ? "disabled" : ""}>${ICONS.review} <span>${t.reviewPdnButton}</span></button>
                   </div>
                 </div>
               </div>
@@ -916,6 +980,7 @@ class LimakhosApp {
           <div id="top-player" class="player-strip is-top"></div>
 
           <div class="li-box tools-box">
+            <div id="review-card" class="review-box" hidden></div>
             <div id="analysis-card" class="engine-box"></div>
             <div id="moves-card"></div>
 
@@ -962,6 +1027,7 @@ class LimakhosApp {
     this.onlinePanelEl = this.root.querySelector("#online-panel");
     this.studyPanelEl = this.root.querySelector("#study-panel");
     this.analysisPanelEl = this.root.querySelector("#analysis-card")!;
+    this.reviewPanelEl = this.root.querySelector("#review-card")!;
     this.openingPanelEl = this.root.querySelector("#opening-card");
     this.fenPanelEl = this.root.querySelector("#fen-panel")!;
     this.movesPanelEl = this.root.querySelector("#moves-card")!;
@@ -981,6 +1047,7 @@ class LimakhosApp {
         interactive: this.canHumanMoveNow(),
         lastMove: this.timeline[this.cursor]?.lastMove ?? null,
         arrows: this.computeBoardArrows(),
+        badge: this.computeReviewBadge(),
       },
       (mv) => void this.handleUserMove(mv),
     );
@@ -1427,12 +1494,24 @@ class LimakhosApp {
       if (!pdn || this.mode === "online") return;
       await this.importPdnText(pdn);
     });
+
+    this.root.querySelector("#btn-review-pdn")?.addEventListener("click", async () => {
+      if (this.mode === "online") return;
+      const pdn = this.ioTextarea.value.trim();
+      if (pdn) {
+        // Reviewing an imported game always happens on the analysis board.
+        const imported = await this.importPdnText(pdn, this.mode !== "analysis");
+        if (!imported) return;
+      }
+      await this.openReview();
+    });
   }
 
-  private async importPdnText(pdn: string, switchToAnalysis = false): Promise<void> {
+  private async importPdnText(pdn: string, switchToAnalysis = false): Promise<boolean> {
     this.clearResignConfirm(false);
     try {
       const res = await this.engine.importPdn(pdn);
+      this.resetReviewState();
       if (switchToAnalysis) {
         this.leaveOnlineRoom(false);
         this.mode = "analysis";
@@ -1452,14 +1531,17 @@ class LimakhosApp {
       this.cursor = this.timeline.length - 1;
       await this.inspectCursor();
       this.showToast("PDN loaded");
+      return true;
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err));
+      return false;
     }
   }
 
   private async startNewGame(customFen?: string, throwOnError = false): Promise<void> {
     this.initialBootCancelled = true;
     this.clearResignConfirm(false);
+    this.resetReviewState();
     this.stopClock();
     this.cancelAnalysis();
     this.forcedOutcome = null;
@@ -1522,7 +1604,7 @@ class LimakhosApp {
   }
 
   private canHumanMoveNow(): boolean {
-    if (!this.currentSnapshot || this.aiThinking) return false;
+    if (!this.currentSnapshot || this.aiThinking || this.reviewActive) return false;
     if (this.effectiveOutcome().type !== "ongoing") return false;
     if (this.mode === "online") {
       if (!this.onlineState || this.onlineState.status !== "active") return false;
@@ -1889,6 +1971,7 @@ class LimakhosApp {
 
   private canUndoNow(): boolean {
     return !(
+      this.reviewActive ||
       this.mode === "online" ||
       this.mode === "puzzles" ||
       this.mode === "basics" ||
@@ -1898,6 +1981,7 @@ class LimakhosApp {
   }
 
   private canResignNow(): boolean {
+    if (this.reviewActive) return false;
     if (this.mode === "puzzles" || this.mode === "basics") return false;
     if (this.effectiveOutcome().type !== "ongoing") return false;
     if (this.mode === "online") {
@@ -2368,6 +2452,20 @@ class LimakhosApp {
       return this.puzzleHintArrow ? [this.puzzleHintArrow] : [];
     }
     const arrows: BoardArrow[] = [];
+    if (this.reviewActive) {
+      const best = this.review?.positions[this.cursor]?.best;
+      if (best) {
+        arrows.push({
+          from: best.from,
+          to: best.to,
+          path: best.path,
+          color: "#15781B",
+          opacity: 0.84,
+          width: 14,
+        });
+      }
+      return arrows;
+    }
     if (this.mode === "practice" && this.practiceHintArrow) {
       arrows.push(this.practiceHintArrow);
     }
@@ -2400,7 +2498,20 @@ class LimakhosApp {
       interactive: this.canHumanMoveNow(),
       lastMove: this.timeline[this.cursor]?.lastMove ?? null,
       arrows: this.computeBoardArrows(),
+      badge: this.computeReviewBadge(),
     });
+  }
+
+  /** Move-quality mark drawn on the destination square of the move that led to the shown position. */
+  private computeReviewBadge(): BoardBadge | null {
+    if (!this.reviewActive || !this.review) return null;
+    const mv = this.review.moves.find((m) => m.ply === this.cursor);
+    if (!mv || mv.cls === "forced") return null;
+    return {
+      square: mv.to,
+      label: MOVE_CLASS_GLYPH[mv.cls],
+      color: MOVE_CLASS_COLORS[mv.cls],
+    };
   }
 
   private refreshPanels(): void {
@@ -2414,6 +2525,7 @@ class LimakhosApp {
     }
     this.renderEvalBar();
     this.renderAnalysisPanel();
+    this.renderReviewPanel();
     this.renderOpeningPanel();
     this.renderMovesPanel();
     this.syncActionButtons();
@@ -2618,10 +2730,18 @@ class LimakhosApp {
         ${errorAlertHtml}
         ${ruleMeterHtml}
         ${pieceCountHtml}
+        ${
+          this.canReviewNow() && !this.reviewActive
+            ? `<button type="button" class="li-btn is-primary status-review-btn" id="btn-open-review">${ICONS.review} <span>${escapeHtml(t.reviewOpen)}</span></button>`
+            : ""
+        }
       </div>
     `;
     this.statusEl.querySelector("#btn-retry-engine")?.addEventListener("click", () => {
       this.retryEngineLoad();
+    });
+    this.statusEl.querySelector("#btn-open-review")?.addEventListener("click", () => {
+      void this.openReview();
     });
   }
 
@@ -2649,7 +2769,7 @@ class LimakhosApp {
                 </div>
                 ${
                   this.onlineState?.status === "finished"
-                    ? `<div><button type="button" class="li-btn is-sm is-primary" id="btn-analyze-finished">${t.analyzeGame}</button></div>`
+                    ? `<div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="li-btn is-sm is-primary" id="btn-analyze-finished">${t.analyzeGame}</button><button type="button" class="li-btn is-sm" id="btn-review-finished">${ICONS.review} <span>${t.reviewOpen}</span></button></div>`
                     : ""
                 }
               </div>
@@ -2852,6 +2972,12 @@ class LimakhosApp {
         void this.importPdnText(this.onlineState.pdn, true);
       }
     });
+    panel.querySelector("#btn-review-finished")?.addEventListener("click", async () => {
+      if (!this.onlineState?.pdn) return;
+      if (await this.importPdnText(this.onlineState.pdn, true)) {
+        await this.openReview();
+      }
+    });
 
     panel.querySelector<HTMLInputElement>("#inp-guest-name")?.addEventListener("input", (ev) => {
       this.guestName = (ev.target as HTMLInputElement).value.trim() || "Guest";
@@ -2926,6 +3052,24 @@ class LimakhosApp {
     const showEval = this.shouldShowEvalBar();
     this.boardStageEl.classList.toggle("no-eval", !showEval);
 
+    if (this.reviewActive) {
+      const pos = this.review?.positions[this.cursor];
+      if (!showEval || !pos) {
+        this.evalFill.style.height = "50%";
+        this.evalTopLabel.textContent = "0.0";
+        this.evalBottomLabel.textContent = "";
+        return;
+      }
+      const lightPct = evalToLightPercent(pos.scoreLightCp);
+      this.evalFill.style.height = `${this.orientation === "light" ? lightPct : 100 - lightPct}%`;
+      const text = formatPositionEval(pos);
+      const lightAhead = pos.scoreLightCp >= 0;
+      const atBottom = lightAhead === (this.orientation === "light");
+      this.evalBottomLabel.textContent = atBottom ? text : "";
+      this.evalTopLabel.textContent = atBottom ? "" : text;
+      return;
+    }
+
     const topLine = this.lastAnalysis?.lines[0];
     const snap = this.currentSnapshot;
     if (!showEval || !topLine || !snap) {
@@ -2951,6 +3095,7 @@ class LimakhosApp {
 
   private renderAnalysisPanel(): void {
     if (
+      this.reviewActive ||
       (this.mode === "online" && this.onlineState?.status === "active") ||
       this.mode === "puzzles" ||
       this.mode === "basics" ||
@@ -3438,12 +3583,14 @@ class LimakhosApp {
         const darkPly = i + 2;
         const lightTok = moves[i]?.notation ?? "";
         const darkTok = moves[i + 1]?.notation ?? "";
+        const lightIcon = this.reviewIconHtml(lightPly);
+        const darkIcon = this.reviewIconHtml(darkPly);
         tableInnerHtml += `
           <span class="move-num">${moveNum}.</span>
-          <button type="button" class="move-cell ${this.cursor === lightPly ? "is-current" : ""}" data-ply="${lightPly}">${escapeHtml(lightTok)}</button>
+          <button type="button" class="move-cell ${this.cursor === lightPly ? "is-current" : ""}" data-ply="${lightPly}">${lightIcon}${escapeHtml(lightTok)}</button>
           ${
             darkTok
-              ? `<button type="button" class="move-cell ${this.cursor === darkPly ? "is-current" : ""}" data-ply="${darkPly}">${escapeHtml(darkTok)}</button>`
+              ? `<button type="button" class="move-cell ${this.cursor === darkPly ? "is-current" : ""}" data-ply="${darkPly}">${darkIcon}${escapeHtml(darkTok)}</button>`
               : `<span class="move-cell"></span>`
           }
         `;
@@ -3452,7 +3599,7 @@ class LimakhosApp {
 
     this.movesPanelEl.innerHTML = `
       <div class="moves-wrap">
-        <div class="moves-table">${tableInnerHtml}</div>
+        <div class="moves-table ${this.reviewActive && this.review ? "has-review" : ""}">${tableInnerHtml}</div>
       </div>
     `;
 
@@ -3488,6 +3635,235 @@ class LimakhosApp {
         wrap.scrollTop += cellRect.bottom - wrapRect.bottom + 4;
       }
     }
+  }
+
+  // --- Game Review (post-game analysis with move classification) ---
+
+  /** Review needs a finished game (or the analysis board) with at least one move and a synced timeline. */
+  private canReviewNow(): boolean {
+    if (this.mode === "online" || this.mode === "basics" || this.mode === "puzzles" || this.mode === "practice") {
+      return false;
+    }
+    if (this.aiThinking || !this.currentSnapshot) return false;
+    if (this.timeline.length < 2 || this.timeline.some((e) => !e.fen)) return false;
+    return this.mode === "analysis" || this.effectiveOutcome().type !== "ongoing";
+  }
+
+  /** Open the review panel for the current timeline and start the engine pass. */
+  private async openReview(): Promise<boolean> {
+    if (this.reviewActive) return true;
+    if (this.timeline.length < 2) {
+      this.showToast(this.t().reviewNeedMoves);
+      return false;
+    }
+    if (!this.canReviewNow()) {
+      this.showToast(this.t().reviewGameOngoing);
+      return false;
+    }
+    this.cancelAnalysis();
+    this.clearResignConfirm(false);
+    this.stopClock();
+    this.reviewPrevAnalysisEnabled = this.analysisEnabled;
+    this.analysisEnabled = false;
+    this.reviewActive = true;
+    this.lastAnalysis = null;
+    this.syncNavMenus();
+    this.syncBoard();
+    this.refreshPanels();
+    this.reviewPanelEl.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    void this.startReviewRun();
+    return true;
+  }
+
+  /** Drop all review state without touching the UI (callers re-render themselves). */
+  private resetReviewState(): void {
+    this.reviewSeq += 1;
+    this.engine.cancelReview();
+    if (this.reviewActive) {
+      this.analysisEnabled = this.reviewPrevAnalysisEnabled;
+    }
+    this.reviewActive = false;
+    this.reviewStatus = "idle";
+    this.reviewError = null;
+    this.reviewProgress = { done: 0, total: 0 };
+    this.review = null;
+  }
+
+  private closeReview(): void {
+    if (!this.reviewActive) return;
+    this.resetReviewState();
+    this.syncNavMenus();
+    this.syncBoard();
+    this.refreshPanels();
+    void this.triggerAnalysisIfEnabled();
+  }
+
+  private cancelReviewRun(): void {
+    if (this.reviewStatus !== "running") return;
+    this.reviewSeq += 1;
+    this.engine.cancelReview();
+    this.reviewStatus = "idle";
+    this.renderReviewPanel();
+  }
+
+  private async startReviewRun(): Promise<void> {
+    const seq = ++this.reviewSeq;
+    this.engine.cancelReview();
+    const plies = this.timeline.map((e) => ({ fen: e.fen, hash: e.hash, notation: e.notation }));
+    const preset = REVIEW_PRESETS.find((p) => p.id === this.reviewPresetId) ?? REVIEW_PRESETS[1];
+    const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
+
+    this.review = null;
+    this.reviewError = null;
+    this.reviewStatus = "running";
+    this.reviewProgress = { done: 0, total: plies.length };
+    this.renderReviewPanel();
+    this.syncBoard();
+    this.renderEvalBar();
+    this.renderMovesPanel();
+
+    try {
+      const result = await runGameReview(this.engine, plies, {
+        preset,
+        lanes: Math.max(1, Math.min(4, Math.floor(cores / 2))),
+        useBook: plies[0]?.fen === WHITE_FIRST_START_FEN,
+        isCancelled: () => seq !== this.reviewSeq,
+        onProgress: (p) => {
+          if (seq !== this.reviewSeq) return;
+          this.reviewProgress = p;
+          this.updateReviewProgressUi();
+        },
+      });
+      if (seq !== this.reviewSeq) return;
+      this.review = result;
+      this.reviewStatus = "done";
+    } catch (err) {
+      if (
+        seq !== this.reviewSeq ||
+        err instanceof ReviewCancelledError ||
+        err instanceof AnalysisCancelledError
+      ) {
+        return;
+      }
+      this.reviewStatus = "error";
+      this.reviewError = err instanceof Error ? err.message : String(err);
+      this.handleEngineError(err);
+    }
+    this.syncBoard();
+    this.renderEvalBar();
+    this.renderReviewPanel();
+    this.renderMovesPanel();
+  }
+
+  private updateReviewProgressUi(): void {
+    const { done, total } = this.reviewProgress;
+    const fill = this.reviewPanelEl.querySelector<HTMLElement>(".rv-progress-fill");
+    const label = this.reviewPanelEl.querySelector<HTMLElement>("[data-review-progress-label]");
+    if (fill) fill.style.width = `${total > 0 ? Math.round((done / total) * 100) : 0}%`;
+    if (label) label.textContent = `${done} / ${total}`;
+  }
+
+  private reviewIconHtml(ply: number): string {
+    if (!this.reviewActive || !this.review) return "";
+    const mv = this.review.moves.find((m) => m.ply === ply);
+    if (!mv) return "";
+    return classIconHtml(mv.cls, this.t().reviewClass[mv.cls]);
+  }
+
+  private renderReviewPanel(): void {
+    const el = this.reviewPanelEl;
+    if (!el) return;
+    this.syncNavMenus();
+    if (!this.reviewActive) {
+      el.hidden = true;
+      el.innerHTML = "";
+      return;
+    }
+    el.hidden = false;
+    const t = this.t();
+
+    const presetLabels: Record<ReviewPreset["id"], string> = {
+      quick: t.reviewPresetQuick,
+      standard: t.reviewPresetStandard,
+      deep: t.reviewPresetDeep,
+    };
+    const presetsHtml = `
+      <div class="rv-presets">
+        <span>${escapeHtml(t.reviewDepthLabel)}</span>
+        <div class="segmented-group">
+          ${REVIEW_PRESETS.map(
+            (p) =>
+              `<button type="button" class="seg-btn ${p.id === this.reviewPresetId ? "is-active" : ""}" data-review-preset="${p.id}" title="depth ${p.maxDepth}">${escapeHtml(presetLabels[p.id])}</button>`,
+          ).join("")}
+        </div>
+      </div>`;
+
+    let bodyHtml = "";
+    if (this.reviewStatus === "running") {
+      const { done, total } = this.reviewProgress;
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      bodyHtml = `
+        <div class="rv-progress" role="status">
+          <div class="rv-progress-row">
+            <span>${escapeHtml(t.reviewRunning)}</span>
+            <span data-review-progress-label>${done} / ${total}</span>
+          </div>
+          <div class="rv-progress-track"><div class="rv-progress-fill" style="width:${pct}%"></div></div>
+          <div><button type="button" class="li-btn is-sm" id="btn-review-cancel">${escapeHtml(t.reviewCancel)}</button></div>
+        </div>`;
+    } else if (this.reviewStatus === "error") {
+      bodyHtml = `
+        <div class="rv-error" role="alert">${escapeHtml(t.reviewFailed)}${this.reviewError ? `: ${escapeHtml(this.reviewError)}` : ""}</div>
+        ${presetsHtml}
+        <div><button type="button" class="li-btn is-sm is-primary" id="btn-review-rerun">${escapeHtml(t.reviewRerun)}</button></div>`;
+    } else if (this.reviewStatus === "done" && this.review) {
+      bodyHtml = `
+        ${renderSummaryHtml(this.review, t)}
+        <button type="button" class="rv-graph" id="review-graph" title="${escapeHtml(t.reviewGraph)}" aria-label="${escapeHtml(t.reviewGraph)}">
+          ${renderEvalGraphSvg(this.review, this.cursor)}
+        </button>
+        ${renderMoveCardHtml({ review: this.review, cursor: this.cursor, t })}
+        ${presetsHtml}`;
+    } else {
+      bodyHtml = `
+        ${presetsHtml}
+        <div><button type="button" class="li-btn is-sm is-primary" id="btn-review-rerun">${escapeHtml(t.reviewRerun)}</button></div>`;
+    }
+
+    el.innerHTML = `
+      <div class="rv-head">
+        <h2 class="rv-title">${ICONS.review}<span>${escapeHtml(t.reviewTitle)}</span></h2>
+        <button type="button" class="li-btn is-sm" id="btn-review-close">${escapeHtml(t.reviewClose)}</button>
+      </div>
+      <div class="rv-body">${bodyHtml}</div>`;
+
+    el.querySelector("#btn-review-close")?.addEventListener("click", () => this.closeReview());
+    el.querySelector("#btn-review-cancel")?.addEventListener("click", () => this.cancelReviewRun());
+    el.querySelector("#btn-review-rerun")?.addEventListener("click", () => void this.startReviewRun());
+    el.querySelectorAll<HTMLButtonElement>("[data-review-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.reviewPreset as ReviewPreset["id"];
+        if (id === this.reviewPresetId && this.reviewStatus === "done") return;
+        this.reviewPresetId = id;
+        void this.startReviewRun();
+      });
+    });
+    el.querySelectorAll<HTMLButtonElement>("[data-review-show-best]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ply = Number(btn.dataset.reviewShowBest);
+        if (!Number.isFinite(ply)) return;
+        this.cursor = Math.max(0, Math.min(this.timeline.length - 1, ply));
+        void this.inspectCursor();
+      });
+    });
+    el.querySelector<HTMLButtonElement>("#review-graph")?.addEventListener("click", (ev) => {
+      if (!this.review) return;
+      const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const fraction = (ev.clientX - rect.left) / rect.width;
+      this.cursor = plyFromGraphFraction(fraction, this.review.positions.length);
+      void this.inspectCursor();
+    });
   }
 
   // --- Puzzles & Practice (100% offline WASM) ---

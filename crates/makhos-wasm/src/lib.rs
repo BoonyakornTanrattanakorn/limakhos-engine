@@ -10,7 +10,8 @@ use makhos_core::{
 #[cfg(target_arch = "wasm32")]
 use makhos_engine::AnalysisLine;
 use makhos_engine::{
-    choose_ai_move_with_tb, AnalysisResult, Engine, SearchConfig, SearchProgress, TablebaseProbe,
+    choose_ai_move_with_tb, pv_material_profile, AnalysisResult, Engine, SearchConfig,
+    SearchProgress, TablebaseProbe, MATERIAL_PROFILE_PLIES,
 };
 use makhos_tb::LazyTablebase;
 use serde::{Deserialize, Serialize};
@@ -117,6 +118,20 @@ pub enum WasmRequest {
         #[serde(default)]
         resume: bool,
     },
+    /// Score every legal move (or the `moves` subset, long notation) of a position in one search.
+    /// Powers game review and puzzle mining: scores are from the mover's perspective and all
+    /// comparable because they come from the same iterative-deepening run.
+    ScoreMoves {
+        fen: String,
+        #[serde(default = "default_depth")]
+        max_depth: u8,
+        max_nodes: Option<u64>,
+        max_time_ms: Option<u64>,
+        #[serde(default)]
+        history_hashes: Vec<String>,
+        #[serde(default)]
+        moves: Option<Vec<String>>,
+    },
     AiMove {
         fen: String,
         level: u8,
@@ -177,6 +192,33 @@ pub struct MoveDto {
 }
 
 #[derive(Serialize)]
+pub struct ScoredMoveDto {
+    #[serde(flatten)]
+    pub mv: MoveDto,
+    /// Search score in centipawns from the mover's perspective.
+    pub score_cp: i32,
+    /// Forced win/loss distance in full moves (+N mover wins, -N mover loses).
+    pub mate_in: Option<i16>,
+    pub pv_notations: Vec<String>,
+    /// Lowest material balance (mover minus opponent) relative to the root along the first plies
+    /// of the continuation; negative means material was given up at some point.
+    pub material_trough: i32,
+    /// Relative material balance at the end of the inspected continuation.
+    pub material_end: i32,
+}
+
+#[derive(Serialize)]
+pub struct MoveScoresDto {
+    pub depth: u8,
+    pub nodes: u64,
+    pub legal_count: usize,
+    pub side_to_move: Color,
+    pub outcome: GameOutcome,
+    /// Best move first.
+    pub moves: Vec<ScoredMoveDto>,
+}
+
+#[derive(Serialize)]
 pub struct PositionSnapshot {
     pub fen: String,
     pub side_to_move: Color,
@@ -203,6 +245,7 @@ pub enum WasmResponse {
         chosen: Option<MoveDto>,
         analysis: AnalysisResult,
     },
+    MoveScores(MoveScoresDto),
     Pdn {
         pdn: String,
     },
@@ -291,6 +334,89 @@ fn snapshot_position(pos: &Position, history_hashes: &[u64]) -> PositionSnapshot
         legal_moves: legal_dtos,
         outcome,
     }
+}
+
+fn score_moves(
+    pos: &Position,
+    hashes: &[u64],
+    max_depth: u8,
+    max_nodes: Option<u64>,
+    max_time_ms: Option<u64>,
+    subset: Option<Vec<String>>,
+) -> MoveScoresDto {
+    let legal = pos.legal_moves();
+    let outcome = snapshot_position(pos, hashes).outcome;
+    let mut dto = MoveScoresDto {
+        depth: 0,
+        nodes: 0,
+        legal_count: legal.len(),
+        side_to_move: pos.side_to_move,
+        outcome,
+        moves: Vec::new(),
+    };
+    if legal.is_empty() || dto.outcome.is_over() {
+        return dto;
+    }
+
+    let wanted = match &subset {
+        Some(list) => legal
+            .iter()
+            .filter(|m| list.iter().any(|n| n == &m.long_notation()))
+            .count(),
+        None => legal.len(),
+    };
+    if wanted == 0 {
+        return dto;
+    }
+
+    let resolved_max_nodes = match max_nodes {
+        Some(0) => None,
+        Some(n) => Some(n),
+        None if max_time_ms.is_some() => None,
+        None => Some(250_000),
+    };
+    let cfg = SearchConfig {
+        max_depth,
+        max_nodes: resolved_max_nodes,
+        max_time_ms,
+        multipv: wanted,
+        history_hashes: hashes.to_vec(),
+        root_moves: subset,
+        resume: false,
+    };
+    let clock = current_time_ms;
+    let abort_check = should_abort_search;
+    let result = ENGINE.with(|eng| {
+        LAZY_TB.with(|tb| {
+            eng.borrow_mut().analyze_with_controls(
+                pos,
+                &cfg,
+                Some(tb as &dyn TablebaseProbe),
+                Some(&clock),
+                None,
+                Some(&abort_check),
+            )
+        })
+    });
+
+    dto.depth = result.depth;
+    dto.nodes = result.nodes;
+    dto.moves = result
+        .lines
+        .iter()
+        .map(|line| {
+            let profile = pv_material_profile(pos, &line.pv, MATERIAL_PROFILE_PLIES);
+            ScoredMoveDto {
+                mv: move_to_dto(&line.best_move, &legal),
+                score_cp: line.score_cp,
+                mate_in: line.mate_in,
+                pv_notations: line.pv_notations.clone(),
+                material_trough: profile.trough,
+                material_end: profile.end,
+            }
+        })
+        .collect();
+    dto
 }
 
 /// Process a JSON request string and return a JSON response string.
@@ -409,6 +535,24 @@ fn dispatch(req: WasmRequest) -> WasmResponse {
                 })
             });
             WasmResponse::Analysis(result)
+        }
+
+        WasmRequest::ScoreMoves {
+            fen,
+            max_depth,
+            max_nodes,
+            max_time_ms,
+            history_hashes,
+            moves,
+        } => {
+            let hashes = parse_hashes(&history_hashes);
+            let pos = match from_fen(&fen) {
+                Ok(p) => p,
+                Err(e) => return WasmResponse::Error { message: e },
+            };
+            WasmResponse::MoveScores(score_moves(
+                &pos, &hashes, max_depth, max_nodes, max_time_ms, moves,
+            ))
         }
 
         WasmRequest::AiMove {
@@ -574,6 +718,24 @@ mod tests {
         let ai: serde_json::Value = serde_json::from_str(&ai_raw).unwrap();
         assert_eq!(ai["ok"], "ai_move");
         assert!(ai["chosen"]["notation"].is_string());
+
+        let scores_raw = handle_request(&format!(
+            r#"{{"cmd":"score_moves","fen":"{next_fen}","max_depth":4}}"#
+        ));
+        let scores: serde_json::Value = serde_json::from_str(&scores_raw).unwrap();
+        assert_eq!(scores["ok"], "move_scores");
+        let scored = scores["moves"].as_array().unwrap();
+        assert_eq!(scored.len() as u64, scores["legal_count"].as_u64().unwrap());
+        assert!(scored[0]["score_cp"].as_i64().unwrap() >= scored[scored.len() - 1]["score_cp"].as_i64().unwrap());
+        assert!(scored[0]["notation"].is_string());
+        assert!(scored[0]["material_trough"].is_i64());
+
+        let subset_raw = handle_request(&format!(
+            r#"{{"cmd":"score_moves","fen":"{next_fen}","max_depth":3,"moves":["{}"]}}"#,
+            scored[0]["long_notation"].as_str().unwrap()
+        ));
+        let subset: serde_json::Value = serde_json::from_str(&subset_raw).unwrap();
+        assert_eq!(subset["moves"].as_array().unwrap().len(), 1);
 
         let pdn_raw = handle_request(r#"{"cmd":"export_pdn","moves":["6-10","27-23"]}"#);
         let pdn: serde_json::Value = serde_json::from_str(&pdn_raw).unwrap();

@@ -4,11 +4,13 @@ pub mod book;
 pub mod endgame;
 pub mod eval;
 pub mod levels;
+pub mod review;
 pub mod search;
 pub mod tt;
 
 pub use book::{BookMoveEntry, OpeningBook};
 pub use eval::{evaluate, KING_VALUE, MAN_VALUE, MATE_THRESHOLD, WIN_SCORE};
+pub use review::{material_balance, pv_material_profile, MaterialProfile, MATERIAL_PROFILE_PLIES};
 pub use levels::{choose_ai_move, choose_ai_move_with_tb, level_profile, AiLevelProfile};
 pub use search::{
     AnalysisLine, AnalysisResult, Engine, SearchConfig, SearchProgress, TablebaseProbe,
