@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+// @ts-expect-error plain ESM helper without type declarations
+import { writeServiceWorker } from "./scripts/pwa.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -38,6 +40,23 @@ function basePathHtmlPlugin(): Plugin {
   };
 }
 
+/** After a production build, emit sw.js listing every built file for offline play. */
+function serviceWorkerPlugin(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "limakhos-service-worker",
+    apply: "build",
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      if (process.env.VITEST) return;
+      const { files, version } = writeServiceWorker(outDir);
+      console.log(`[limakhos] service worker ${version}: precaching ${files.length} files`);
+    },
+  };
+}
+
 export default defineConfig((env) => {
   if (env.command === "build" && !process.env.VITEST && env.mode !== "test") {
     execFileSync(process.execPath, [resolve(here, "scripts/generate-seo-pages.mjs")], {
@@ -48,7 +67,7 @@ export default defineConfig((env) => {
 
   return {
     base: process.env.VITE_BASE_PATH ?? "/",
-    plugins: [basePathHtmlPlugin()],
+    plugins: [basePathHtmlPlugin(), serviceWorkerPlugin()],
     server: {
       port: 5173,
       headers: ISOLATION_HEADERS,

@@ -6301,6 +6301,10 @@ class LimakhosApp {
     }
   }
 
+  announceOfflineReady(): void {
+    this.showToast(this.t().offlineReady);
+  }
+
   private showToast(msg: string): void {
     this.toastMessage = msg;
     if (this.toastEl) this.toastEl.textContent = msg;
@@ -6313,7 +6317,29 @@ class LimakhosApp {
   }
 }
 
+/** Register the service worker (production builds only) so the site works offline. */
+function registerServiceWorker(onFirstInstall: () => void): void {
+  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  window.addEventListener("load", () => {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL })
+      .then((reg) => {
+        reg.addEventListener("updatefound", () => {
+          const worker = reg.installing;
+          worker?.addEventListener("statechange", () => {
+            if (worker.state === "activated" && !hadController) onFirstInstall();
+          });
+        });
+      })
+      .catch(() => {
+        // Offline support is optional.
+      });
+  });
+}
+
 const mount = document.querySelector<HTMLDivElement>("#app");
 if (mount) {
-  new LimakhosApp(mount);
+  const app = new LimakhosApp(mount);
+  registerServiceWorker(() => app.announceOfflineReady());
 }

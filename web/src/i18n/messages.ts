@@ -317,6 +317,7 @@ export interface Messages {
   profileThemeSolved: string;
   profileThemeAvg: string;
   profileWeakestTheme: string;
+  offlineReady: string;
 }
 
 export const MESSAGES: Record<Locale, Messages> = {
@@ -646,6 +647,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     profileThemeSolved: "solved",
     profileThemeAvg: "avg. puzzle rating",
     profileWeakestTheme: "Needs practice",
+    offlineReady: "Ready to play offline against the computer",
   },
   th: {
     appTitle: "Limakhos",
@@ -973,5 +975,6 @@ export const MESSAGES: Record<Locale, Messages> = {
     profileThemeSolved: "แก้ได้",
     profileThemeAvg: "เรตติ้งโจทย์เฉลี่ย",
     profileWeakestTheme: "ควรฝึกเพิ่ม",
+    offlineReady: "พร้อมเล่นกับคอมพิวเตอร์แบบออฟไลน์แล้ว",
   },
 };
