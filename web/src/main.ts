@@ -82,7 +82,10 @@ import {
   type ReviewPreset,
 } from "./review/review";
 import {
+  OnlineApiError,
   OnlineClient,
+  isValidUsername,
+  needsUsername,
   type GameSummary,
   type ParticipantRole,
   type RoomConnection,
@@ -90,6 +93,7 @@ import {
   type RoomSummary,
   type UserRecord,
 } from "./online/client";
+import { disableGoogleAutoSelect, googleClientId, renderGoogleButton } from "./online/google";
 import { BASICS_LESSONS, type BasicsLesson, type BasicsLessonStep } from "./study/basics";
 import { FORMATIONS, OPENING_BOOK, matchOpeningHistory } from "./study/openings";
 import { PRACTICE_MODULES, type PracticeDrill, type PracticeModule } from "./study/practice";
@@ -343,6 +347,13 @@ class LimakhosApp {
   // Online multiplayer state
   private authToken: string | null = localStorage.getItem(LS_TOKEN_KEY);
   private authUser: UserRecord | null = null;
+  /** Google ID token waiting for a username (first sign-in of an unknown account). */
+  private authPendingCredential: string | null = null;
+  private authUsernameDraft = "";
+  private authUsernameError: string | null = null;
+  private authBusy = false;
+  /** Ply for which the online clock already triggered a `sync` (at most one per ply). */
+  private onlineFlagSyncPly = -1;
   private guestName: string = localStorage.getItem(LS_GUEST_KEY) || "Guest";
   private onlineTimeControl = "5+3";
   private onlineError: string | null = null;
@@ -3192,6 +3203,12 @@ class LimakhosApp {
               : this.onlineClockAnchorMs.dark,
         };
         this.renderPlayerBars();
+        // The server has no ticker: it only decides a flag on the next message, so ask once per ply.
+        const plyNow = this.onlineState.notations.length;
+        if (this.clocksMs[turn] <= 0 && this.onlineFlagSyncPly !== plyNow) {
+          this.onlineFlagSyncPly = plyNow;
+          this.onlineConn?.sync();
+        }
         return;
       }
 
@@ -3239,64 +3256,133 @@ class LimakhosApp {
 
   private async refreshOnlineLobby(): Promise<void> {
     this.onlineError = null;
+    let lobby;
     try {
-      await this.online.health();
-    } catch {
-      this.onlineError = this.t().onlineOfflineError;
+      lobby = await this.online.lobby(this.authToken);
+    } catch (err) {
+      this.onlineError =
+        err instanceof OnlineApiError && err.status < 500 ? err.message : this.t().onlineOfflineError;
       this.renderOnlinePanel();
       return;
     }
 
-    if (this.authToken) {
-      try {
-        const me = await this.online.me(this.authToken);
-        this.authUser = me.user;
-      } catch {
+    if (lobby.user) {
+      this.authUser = lobby.user;
+    } else {
+      // No token, or the server no longer accepts it.
+      if (this.authToken) {
         this.authToken = null;
-        this.authUser = null;
         localStorage.removeItem(LS_TOKEN_KEY);
       }
-    } else {
       this.authUser = null;
     }
     this.renderUserChip();
 
-    const [roomsRes, lbRes, gamesRes] = await Promise.allSettled([
-      this.online.listRooms(),
-      this.online.leaderboard(20),
-      this.online.recentGames(15),
-    ]);
-    if (roomsRes.status === "fulfilled") this.openRooms = roomsRes.value;
-    if (lbRes.status === "fulfilled") this.leaderboardPlayers = lbRes.value;
-    if (gamesRes.status === "fulfilled") this.recentGames = gamesRes.value;
+    this.openRooms = lobby.rooms ?? [];
+    this.leaderboardPlayers = lobby.leaderboard ?? [];
+    this.recentGames = lobby.recent_games ?? [];
     this.renderOnlinePanel();
   }
 
-  private async handleAuthAction(kind: "login" | "register", username: string, password: string): Promise<void> {
+  /** Exchange the Google credential for a session; `username` is only sent after the prompt. */
+  private async handleGoogleCredential(credential: string, username?: string): Promise<void> {
+    if (this.authBusy) return;
+    const t = this.t();
+    this.authBusy = true;
     this.onlineError = null;
+    this.authUsernameError = null;
     try {
-      const res =
-        kind === "register"
-          ? await this.online.register(username, password)
-          : await this.online.login(username, password);
+      const res = await this.online.googleSignIn(credential, username);
+      if (needsUsername(res)) {
+        this.authPendingCredential = credential;
+        if (!this.authUsernameDraft) this.authUsernameDraft = res.suggested_username;
+        this.authBusy = false;
+        this.renderOnlinePanel();
+        return;
+      }
+      this.authBusy = false;
       this.authToken = res.token;
       this.authUser = res.user;
+      this.authPendingCredential = null;
+      this.authUsernameDraft = "";
       localStorage.setItem(LS_TOKEN_KEY, res.token);
       this.renderUserChip();
-      this.showToast(`${res.user.username}`);
+      this.showToast(res.user.username);
       await this.refreshOnlineLobby();
     } catch (err) {
-      this.onlineError = err instanceof Error ? err.message : String(err);
+      this.authBusy = false;
+      if (err instanceof OnlineApiError && err.status === 409) {
+        this.authPendingCredential = credential;
+        this.authUsernameError = t.usernameTaken;
+      } else if (err instanceof OnlineApiError && username !== undefined && err.status === 400) {
+        this.authPendingCredential = credential;
+        this.authUsernameError = err.message;
+      } else if (err instanceof OnlineApiError) {
+        // 401 (expired or rejected token) and anything else: start over from the button.
+        this.authPendingCredential = null;
+        this.onlineError = `${t.signInFailed}: ${err.message}`;
+      } else {
+        this.onlineError = t.signInNetworkError;
+      }
       this.renderOnlinePanel();
     }
   }
 
+  private submitUsername(raw: string): void {
+    const credential = this.authPendingCredential;
+    if (!credential || this.authBusy) return;
+    const username = raw.trim();
+    this.authUsernameDraft = username;
+    if (!isValidUsername(username)) {
+      this.authUsernameError = this.t().usernameInvalid;
+      this.renderOnlinePanel();
+      return;
+    }
+    void this.handleGoogleCredential(credential, username);
+  }
+
+  private cancelUsernamePrompt(): void {
+    this.authPendingCredential = null;
+    this.authUsernameDraft = "";
+    this.authUsernameError = null;
+    this.renderOnlinePanel();
+  }
+
+  /** Render the official Google button into the sign-in box; loads GSI on first use. */
+  private mountGoogleButton(): void {
+    const host = this.onlinePanelEl?.querySelector<HTMLElement>("#google-signin");
+    const clientId = googleClientId();
+    if (!host || !clientId) return;
+    void renderGoogleButton(host, {
+      clientId,
+      locale: this.locale,
+      onCredential: (credential) => {
+        void this.handleGoogleCredential(credential);
+      },
+    }).catch(() => {
+      if (host.isConnected) {
+        host.innerHTML = `
+          <div class="badge-muted">${escapeHtml(this.t().signInLoadError)}</div>
+          <button type="button" class="li-btn is-sm" id="btn-google-retry">${escapeHtml(this.t().retry)}</button>
+        `;
+        host.querySelector("#btn-google-retry")?.addEventListener("click", () => this.mountGoogleButton());
+      }
+    });
+  }
+
   private handleLogout(): void {
+    const token = this.authToken;
     this.authToken = null;
     this.authUser = null;
+    this.authPendingCredential = null;
+    this.authUsernameDraft = "";
+    this.authUsernameError = null;
     localStorage.removeItem(LS_TOKEN_KEY);
+    disableGoogleAutoSelect();
     this.renderUserChip();
     this.renderOnlinePanel();
+    // Best effort: the session is already gone locally, so a failure here is harmless.
+    if (token) void this.online.logout(token).catch(() => undefined);
   }
 
   private async startOnlineRoom(mode: "private" | "matchmake", timeControl: string): Promise<void> {
@@ -3328,6 +3414,7 @@ class LimakhosApp {
     if (!cleanId) return;
     this.leaveOnlineRoom(false);
     this.onlineRoomId = cleanId;
+    this.onlineFlagSyncPly = -1;
     this.onlineError = null;
     this.updateUrlRoomParam(cleanId);
 
@@ -3944,6 +4031,34 @@ class LimakhosApp {
         })()
       : "";
 
+    const clientId = googleClientId();
+    const signInHtml = this.onlineRoomId
+      ? ""
+      : this.authPendingCredential
+        ? `
+          <div class="online-stack" id="username-prompt">
+            <label class="field">
+              <span class="field-label">${escapeHtml(t.chooseUsername)}</span>
+              <input class="li-input" id="inp-new-username" value="${escapeHtml(this.authUsernameDraft)}" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" />
+            </label>
+            <div class="badge-muted">${escapeHtml(t.chooseUsernameHint)}</div>
+            ${this.authUsernameError ? `<div class="online-alert" role="alert">${escapeHtml(this.authUsernameError)}</div>` : ""}
+            <div class="inline-row">
+              <button type="button" class="li-btn is-sm is-primary" id="btn-username-submit" ${this.authBusy ? "disabled" : ""}>${escapeHtml(t.createAccount)}</button>
+              <button type="button" class="li-btn is-sm" id="btn-username-cancel">${escapeHtml(t.cancel)}</button>
+            </div>
+          </div>
+        `
+        : clientId
+          ? `
+          <div class="badge-muted">${escapeHtml(t.signInHint)}</div>
+          <div id="google-signin" class="google-signin" style="min-height:44px;"></div>
+        `
+          : `
+          <div class="badge-muted">${escapeHtml(t.signInUnavailable)}</div>
+          <button type="button" class="li-btn is-sm" disabled>${ICONS.user} <span>Google</span></button>
+        `;
+
     const accountHtml = this.authUser
       ? `
         <div class="li-box">
@@ -3969,14 +4084,7 @@ class LimakhosApp {
               <span class="field-label">${t.guestName}</span>
               <input class="li-input" id="inp-guest-name" value="${escapeHtml(this.guestName)}" maxlength="24" />
             </label>
-            <div class="inline-row">
-              <input class="li-input" id="inp-auth-user" placeholder="${t.username}" maxlength="24" />
-              <input class="li-input" id="inp-auth-pass" type="password" placeholder="${t.password}" />
-            </div>
-            <div class="inline-row">
-              <button type="button" class="li-btn is-sm is-primary" id="btn-login">${t.login}</button>
-              <button type="button" class="li-btn is-sm" id="btn-register">${t.register}</button>
-            </div>
+            ${signInHtml}
           </div>
         </div>
       `;
@@ -4109,6 +4217,7 @@ class LimakhosApp {
     `;
 
     this.bindOnlinePanelEvents();
+    if (!this.authUser && !this.onlineRoomId && !this.authPendingCredential) this.mountGoogleButton();
   }
 
   private bindOnlinePanelEvents(): void {
@@ -4151,18 +4260,17 @@ class LimakhosApp {
       this.renderUserChip();
     });
 
-    const getCreds = () => ({
-      username: panel.querySelector<HTMLInputElement>("#inp-auth-user")?.value.trim() ?? "",
-      password: panel.querySelector<HTMLInputElement>("#inp-auth-pass")?.value ?? "",
+    const usernameInput = panel.querySelector<HTMLInputElement>("#inp-new-username");
+    usernameInput?.addEventListener("input", () => {
+      this.authUsernameDraft = usernameInput.value;
     });
-    panel.querySelector("#btn-login")?.addEventListener("click", () => {
-      const { username, password } = getCreds();
-      void this.handleAuthAction("login", username, password);
+    usernameInput?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") this.submitUsername(usernameInput.value);
     });
-    panel.querySelector("#btn-register")?.addEventListener("click", () => {
-      const { username, password } = getCreds();
-      void this.handleAuthAction("register", username, password);
+    panel.querySelector("#btn-username-submit")?.addEventListener("click", () => {
+      this.submitUsername(usernameInput?.value ?? this.authUsernameDraft);
     });
+    panel.querySelector("#btn-username-cancel")?.addEventListener("click", () => this.cancelUsernamePrompt());
     panel.querySelector("#btn-logout")?.addEventListener("click", () => this.handleLogout());
 
     panel.querySelector("#btn-refresh-lobby")?.addEventListener("click", () => {

@@ -71,10 +71,11 @@ export default defineConfig((env) => {
     server: {
       port: 5173,
       headers: ISOLATION_HEADERS,
+      // `wrangler dev` for crates/makhos-worker.
       proxy: {
-        "/api": "http://127.0.0.1:8080",
+        "/api": "http://localhost:8787",
         "/ws": {
-          target: "ws://127.0.0.1:8080",
+          target: "http://localhost:8787",
           ws: true,
         },
       },

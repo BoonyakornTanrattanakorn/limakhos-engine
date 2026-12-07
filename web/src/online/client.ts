@@ -18,6 +18,25 @@ export interface AuthResponse {
   user: UserRecord;
 }
 
+/** First Google sign-in for an unknown account: the server wants a username before creating it. */
+export interface NeedsUsernameResponse {
+  needs_username: true;
+  suggested_username: string;
+}
+
+export type GoogleAuthResponse = AuthResponse | NeedsUsernameResponse;
+
+export function needsUsername(res: GoogleAuthResponse): res is NeedsUsernameResponse {
+  return "needs_username" in res && res.needs_username === true;
+}
+
+/** Same rule as the server: 3-24 characters from `[A-Za-z0-9_-]`. */
+export const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,24}$/;
+
+export function isValidUsername(raw: string): boolean {
+  return USERNAME_PATTERN.test(raw.trim());
+}
+
 export interface GameSummary {
   id: string;
   light_user_id: number | null;
@@ -121,6 +140,14 @@ export type WsServerMessage =
   | { type: "error"; message: string }
   | { type: "pong"; server_time_ms: number };
 
+export interface LobbyResponse {
+  rooms: RoomSummary[];
+  leaderboard: UserRecord[];
+  recent_games: GameSummary[];
+  /** Null when no (valid) Bearer token was sent. */
+  user: UserRecord | null;
+}
+
 export class OnlineApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -201,18 +228,21 @@ export class OnlineClient {
     return this.request("/api/health");
   }
 
-  register(username: string, password: string): Promise<AuthResponse> {
-    return this.request("/api/auth/register", {
+  /** Exchange a Google ID token (and, for a first sign-in, the chosen username) for a session. */
+  googleSignIn(credential: string, username?: string): Promise<GoogleAuthResponse> {
+    return this.request("/api/auth/google", {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify(username === undefined ? { credential } : { credential, username }),
     });
   }
 
-  login(username: string, password: string): Promise<AuthResponse> {
-    return this.request("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ username, password }),
-    });
+  async logout(token: string): Promise<void> {
+    await this.request("/api/auth/logout", { method: "POST" }, token);
+  }
+
+  /** One round trip for the whole lobby: rooms, leaderboard, recent games and the signed-in user. */
+  lobby(token?: string | null): Promise<LobbyResponse> {
+    return this.request("/api/lobby", {}, token);
   }
 
   me(token: string): Promise<{ user: UserRecord }> {

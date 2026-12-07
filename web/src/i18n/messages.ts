@@ -65,9 +65,17 @@ export interface Messages {
   onlineAccount: string;
   guestName: string;
   username: string;
-  password: string;
-  login: string;
-  register: string;
+  signInHint: string;
+  signInUnavailable: string;
+  signInLoadError: string;
+  signInFailed: string;
+  signInNetworkError: string;
+  chooseUsername: string;
+  chooseUsernameHint: string;
+  usernameInvalid: string;
+  usernameTaken: string;
+  createAccount: string;
+  cancel: string;
   logout: string;
   onlineLobby: string;
   quickMatch: string;
@@ -373,9 +381,17 @@ export const MESSAGES: Record<Locale, Messages> = {
     onlineAccount: "Account / Guest",
     guestName: "Guest Name",
     username: "Username",
-    password: "Password",
-    login: "Sign In",
-    register: "Register",
+    signInHint: "Sign in with Google to play rated games and keep your rating.",
+    signInUnavailable: "Google sign-in is not set up on this site. You can still play as a guest.",
+    signInLoadError: "Could not load Google sign-in. Check your connection and try again.",
+    signInFailed: "Sign-in failed",
+    signInNetworkError: "Could not reach the server to sign in.",
+    chooseUsername: "Choose a username",
+    chooseUsernameHint: "This public name appears on the leaderboard: 3-24 letters, digits, _ or -.",
+    usernameInvalid: "Use 3-24 characters: letters, digits, _ or -.",
+    usernameTaken: "That username is taken. Please choose another.",
+    createAccount: "Create account",
+    cancel: "Cancel",
     logout: "Sign Out",
     onlineLobby: "Multiplayer Lobby",
     quickMatch: "Quick Matchmaking",
@@ -701,9 +717,17 @@ export const MESSAGES: Record<Locale, Messages> = {
     onlineAccount: "บัญชีผู้เล่น / ผู้เยี่ยมชม",
     guestName: "ชื่อผู้เล่น (Guest)",
     username: "ชื่อผู้ใช้",
-    password: "รหัสผ่าน",
-    login: "เข้าสู่ระบบ",
-    register: "สมัครสมาชิก",
+    signInHint: "เข้าสู่ระบบด้วย Google เพื่อเล่นเกมจัดอันดับและเก็บคะแนนของคุณ",
+    signInUnavailable: "เว็บไซต์นี้ยังไม่ได้ตั้งค่าการเข้าสู่ระบบด้วย Google คุณยังเล่นแบบผู้เล่นรับเชิญได้",
+    signInLoadError: "โหลดการเข้าสู่ระบบด้วย Google ไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง",
+    signInFailed: "เข้าสู่ระบบไม่สำเร็จ",
+    signInNetworkError: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อเข้าสู่ระบบได้",
+    chooseUsername: "เลือกชื่อผู้ใช้",
+    chooseUsernameHint: "ชื่อนี้จะแสดงต่อสาธารณะในอันดับผู้เล่น: 3-24 ตัวอักษร ใช้ตัวอักษรอังกฤษ ตัวเลข _ หรือ -",
+    usernameInvalid: "ใช้ 3-24 ตัวอักษร: ตัวอักษรอังกฤษ ตัวเลข _ หรือ -",
+    usernameTaken: "ชื่อผู้ใช้นี้ถูกใช้แล้ว กรุณาเลือกชื่ออื่น",
+    createAccount: "สร้างบัญชี",
+    cancel: "ยกเลิก",
     logout: "ออกจากระบบ",
     onlineLobby: "ห้องเล่นออนไลน์",
     quickMatch: "จับคู่ด่วน (Matchmaking)",

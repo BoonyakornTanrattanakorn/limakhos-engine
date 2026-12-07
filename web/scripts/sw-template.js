@@ -75,13 +75,22 @@ async function cacheFirst(request) {
   return res;
 }
 
+/** Live traffic that must always hit the network: the game API, WebSockets and Google sign-in. */
+function isNetworkOnly(request, url) {
+  if (request.method !== "GET") return true;
+  // Cross-origin requests (accounts.google.com, gstatic.com, a separate API host) are never ours to cache.
+  if (url.origin !== self.location.origin || !url.href.startsWith(SCOPE)) return true;
+  if (request.headers && request.headers.has("authorization")) return true;
+  const rel = url.pathname.slice(new URL(SCOPE).pathname.length);
+  return rel === "api" || rel.startsWith("api/") || rel === "ws" || rel.startsWith("ws/");
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || !url.href.startsWith(SCOPE)) return;
+  // Returning without `respondWith` leaves the request to the browser's normal network path.
+  if (isNetworkOnly(request, url)) return;
   const rel = url.pathname.slice(new URL(SCOPE).pathname.length);
-  if (rel.startsWith("api/") || rel.startsWith("ws")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(navigate(request, url));
