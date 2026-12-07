@@ -284,6 +284,17 @@ export interface Messages {
   reviewEvalLabel: string;
   reviewClass: Record<ReviewClassKey, string>;
   reviewClassHint: Record<ReviewClassKey, string>;
+  cgTitle: string;
+  cgMinutes: string;
+  cgIncrement: string;
+  cgCreate: string;
+  cgStartGame: string;
+  homeCustom: string;
+  rematch: string;
+  newOpponent: string;
+  customTimeControl: string;
+  incrementShort: string;
+  closeLabel: string;
 }
 
 export const MESSAGES: Record<Locale, Messages> = {
@@ -580,6 +591,17 @@ export const MESSAGES: Record<Locale, Messages> = {
       blunder: "A serious error that swings the game",
       forced: "The only legal move",
     },
+    cgTitle: "Create a game",
+    cgMinutes: "Minutes per side",
+    cgIncrement: "Increment in seconds",
+    cgCreate: "Create game",
+    cgStartGame: "Start game",
+    homeCustom: "Custom",
+    rematch: "Rematch",
+    newOpponent: "New opponent",
+    customTimeControl: "Custom time control",
+    incrementShort: "increment",
+    closeLabel: "Close",
   },
   th: {
     appTitle: "Limakhos",
@@ -874,5 +896,16 @@ export const MESSAGES: Record<Locale, Messages> = {
       blunder: "พลาดร้ายแรงที่พลิกเกม",
       forced: "มีทางเดินที่ถูกกติกาเพียงทางเดียว",
     },
+    cgTitle: "สร้างเกม",
+    cgMinutes: "เวลาต่อฝ่าย (นาที)",
+    cgIncrement: "เวลาที่เพิ่มต่อตา (วินาที)",
+    cgCreate: "สร้างเกม",
+    cgStartGame: "เริ่มเกม",
+    homeCustom: "กำหนดเอง",
+    rematch: "เล่นอีกครั้ง",
+    newOpponent: "คู่ต่อสู้ใหม่",
+    customTimeControl: "ตั้งเวลาเอง",
+    incrementShort: "เวลาเพิ่ม",
+    closeLabel: "ปิด",
   },
 };

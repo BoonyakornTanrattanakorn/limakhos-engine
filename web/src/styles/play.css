@@ -1,0 +1,163 @@
+/* Create-a-game dialog, post-game actions, clock extras and premove marks */
+
+.cg-dialog {
+  width: min(440px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.cg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cg-opponent {
+  width: 100%;
+}
+
+.cg-opponent .seg-btn {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+}
+
+.cg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cg-field .field-label strong {
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.cg-slider {
+  width: 100%;
+  accent-color: var(--green);
+  height: 22px;
+  margin: 0;
+}
+
+.cg-summary {
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  padding: 8px;
+  background: var(--bg-recessed);
+  border-radius: var(--radius);
+}
+
+.cg-sides {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.cg-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 74px;
+  padding: 8px 4px;
+  background: var(--bg-box-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cg-side .color-dot {
+  width: 26px;
+  height: 26px;
+}
+
+.cg-side .cg-dice .li-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.cg-side:hover {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+.cg-side.is-active {
+  border-color: var(--green);
+  background: var(--green-bg);
+  color: var(--text-strong);
+}
+
+.cg-create {
+  width: 100%;
+  min-height: 44px;
+  font-size: 1rem;
+}
+
+.lobby-tile.is-custom .lobby-tile-time .li-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.seg-btn.is-custom {
+  border-style: dashed;
+}
+
+/* Post-game: Rematch / New opponent */
+.postgame-bar {
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-box-alt);
+}
+
+.postgame-bar[hidden] {
+  display: none;
+}
+
+.postgame-bar .li-btn {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* Clocks */
+.player-clock {
+  position: relative;
+}
+
+.player-clock-inc {
+  display: block;
+  position: absolute;
+  top: -7px;
+  right: -4px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.player-clock.is-flagged {
+  opacity: 0.85;
+  animation: none;
+}
+
+@media (max-width: 520px) {
+  .cg-sides {
+    gap: 6px;
+  }
+  .postgame-bar {
+    flex-direction: column;
+  }
+}

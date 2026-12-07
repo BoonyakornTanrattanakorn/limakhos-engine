@@ -3,6 +3,7 @@ import "./styles/board.css";
 import "./styles/review.css";
 import "./styles/puzzles.css";
 import "./styles/home.css";
+import "./styles/play.css";
 import {
   BLACK_FIRST_START_FEN,
   WHITE_FIRST_START_FEN,
@@ -26,6 +27,24 @@ import {
   type GameHistory,
 } from "./profile/history";
 import { renderProfileHtml } from "./profile/page";
+import {
+  loadCreateGame,
+  minutesValueText,
+  renderCreateGameHtml,
+  saveCreateGame,
+  summaryText,
+  type CreateGameSettings,
+} from "./play/createGame";
+import {
+  INCREMENT_STEPS,
+  MINUTE_STEPS,
+  clockShouldRun,
+  clocksAfterMove,
+  isLowTime,
+  makeTimeControl,
+  parseTimeControlId,
+  type TimeControl,
+} from "./play/timeControl";
 import { MakhosBoard, type BoardArrow, type BoardBadge, type BoardState } from "./board/MakhosBoard";
 import {
   AnalysisCancelledError,
@@ -109,12 +128,7 @@ type PlayMode = "home" | "profile" | "analysis" | "ai" | "local" | "online" | "b
 type NavMenuGroup = "play" | "puzzles" | "learn" | "tools" | "community";
 type ToolMenuItem = "analysis" | "opening" | "import" | "review";
 
-interface TimeControlOption {
-  id: string;
-  label: string;
-  initialMs: number;
-  incrementMs: number;
-}
+type TimeControlOption = TimeControl;
 
 const TIME_CONTROLS: TimeControlOption[] = [
   { id: "unlimited", label: "∞", initialMs: 0, incrementMs: 0 },
@@ -244,6 +258,9 @@ class LimakhosApp {
   private homeLevel = 5;
   private homeSide: HomeSide = "light";
   private homeOnline: OnlineStatus = "checking";
+  private createGame: CreateGameSettings = loadCreateGame();
+  private createGameEl: HTMLElement | null = null;
+  private createGameOrigin: "home" | "game" = "home";
   private profileClearConfirming = false;
   /** The current ai / local game was already written to the history. */
   private gameRecorded = false;
@@ -1199,6 +1216,7 @@ class LimakhosApp {
               <button type="button" id="btn-flip" title="${escapeHtml(t.flipBoard)} (F)" aria-label="${escapeHtml(t.flipBoard)}">${ICONS.flip}</button>
             </div>
 
+            <div class="postgame-bar" id="postgame-bar" hidden></div>
             <div class="action-bar">
               ${
                 this.mode === "online" && this.onlineRoomId
@@ -1410,6 +1428,9 @@ class LimakhosApp {
         }
       });
     });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-home-create]").forEach((btn) => {
+      btn.addEventListener("click", () => this.openCreateGameDialog("home"));
+    });
     this.root.querySelectorAll<HTMLButtonElement>("[data-analyze-game]").forEach((btn) => {
       btn.addEventListener("click", () => {
         void this.analyzeStoredGame(btn.dataset.analyzeGame ?? "");
@@ -1451,6 +1472,159 @@ class LimakhosApp {
       // Remembering the tab is optional.
     }
     this.renderShell();
+  }
+
+  /** Open the lichess-style "Create a game" dialog. */
+  private openCreateGameDialog(origin: "home" | "game"): void {
+    this.closeCreateGameDialog();
+    this.createGameOrigin = origin;
+    if (origin === "game" && this.mode === "ai") {
+      this.createGame.opponent = "ai";
+    }
+    // Start from what is currently being played.
+    if (origin === "game") {
+      const tc = this.activeTimeControl();
+      this.createGame = {
+        ...this.createGame,
+        opponent: this.mode === "local" ? "local" : "ai",
+        minutes: tc.initialMs / 60_000,
+        increment: tc.incrementMs / 1000,
+        level: this.aiLevel,
+        side: this.humanColor,
+      };
+    } else {
+      this.createGame = { ...this.createGame, level: this.homeLevel };
+    }
+    const t = this.t();
+    const el = document.createElement("div");
+    el.className = "kbd-overlay cg-overlay";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-modal", "true");
+    el.setAttribute("aria-label", t.cgTitle);
+    el.innerHTML = `
+      <div class="kbd-dialog cg-dialog li-box">
+        <div class="li-box-header">
+          <h2 class="li-box-title">${ICONS.clock} <span>${escapeHtml(t.cgTitle)}</span></h2>
+          <button type="button" class="icon-btn" id="cg-close" aria-label="${escapeHtml(t.closeLabel)}">×</button>
+        </div>
+        <div class="li-box-body cg-body" id="cg-body"></div>
+      </div>
+    `;
+    el.addEventListener("click", (ev) => {
+      if (ev.target === el || (ev.target instanceof Element && ev.target.closest("#cg-close"))) {
+        this.closeCreateGameDialog();
+      }
+    });
+    document.body.appendChild(el);
+    this.createGameEl = el;
+    this.renderCreateGameBody();
+  }
+
+  private closeCreateGameDialog(): void {
+    this.createGameEl?.remove();
+    this.createGameEl = null;
+  }
+
+  private renderCreateGameBody(): void {
+    const body = this.createGameEl?.querySelector<HTMLElement>("#cg-body");
+    if (!body) return;
+    const t = this.t();
+    body.innerHTML = renderCreateGameHtml({
+      t,
+      settings: this.createGame,
+      origin: this.createGameOrigin,
+      escape: escapeHtml,
+    });
+    const refreshLabels = () => {
+      const m = body.querySelector<HTMLElement>("#cg-minutes-val");
+      const i = body.querySelector<HTMLElement>("#cg-increment-val");
+      const sum = body.querySelector<HTMLElement>("#cg-summary");
+      if (m) m.textContent = minutesValueText(this.createGame.minutes);
+      if (i) i.textContent = String(this.createGame.increment);
+      if (sum) sum.textContent = summaryText(t, this.createGame);
+    };
+    body.querySelector<HTMLInputElement>("#cg-minutes")?.addEventListener("input", (ev) => {
+      const idx = Number((ev.target as HTMLInputElement).value);
+      this.createGame.minutes = MINUTE_STEPS[idx] ?? 0;
+      refreshLabels();
+    });
+    body.querySelector<HTMLInputElement>("#cg-increment")?.addEventListener("input", (ev) => {
+      const idx = Number((ev.target as HTMLInputElement).value);
+      this.createGame.increment = INCREMENT_STEPS[idx] ?? 0;
+      refreshLabels();
+    });
+    body.querySelectorAll<HTMLButtonElement>("[data-cg-opponent]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.createGame.opponent = btn.dataset.cgOpponent === "local" ? "local" : "ai";
+        this.renderCreateGameBody();
+      });
+    });
+    body.querySelectorAll<HTMLButtonElement>("[data-cg-level]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.createGame.level = Number(btn.dataset.cgLevel) || this.createGame.level;
+        this.renderCreateGameBody();
+      });
+    });
+    body.querySelectorAll<HTMLButtonElement>("[data-cg-side]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const side = btn.dataset.cgSide;
+        if (side === "light" || side === "dark" || side === "random") {
+          this.createGame.side = side;
+          this.renderCreateGameBody();
+        }
+      });
+    });
+    body.querySelector("#cg-create")?.addEventListener("click", () => this.confirmCreateGame());
+  }
+
+  private confirmCreateGame(): void {
+    const settings = { ...this.createGame };
+    saveCreateGame(settings);
+    this.closeCreateGameDialog();
+    const tc = makeTimeControl(settings.minutes, settings.increment);
+    this.timeControlId = tc.id;
+    if (settings.opponent === "local") {
+      this.prepareNewGameMode("local");
+      return;
+    }
+    const side: Color =
+      settings.side === "random" ? (Math.random() < 0.5 ? "light" : "dark") : settings.side;
+    this.aiLevel = settings.level;
+    this.homeLevel = settings.level;
+    this.humanColor = side;
+    this.orientation = side;
+    this.prepareNewGameMode("ai");
+  }
+
+  /** Enter `mode` (starting a fresh game) or restart the game when already in it. */
+  private prepareNewGameMode(mode: "ai" | "local"): void {
+    if (this.mode === mode) {
+      if (this.mode === "ai") this.orientation = this.humanColor;
+      this.renderShell();
+      void this.startNewGame();
+    } else {
+      this.switchMode(mode);
+    }
+  }
+
+  /** Rematch against the same opponent (colours swap against the computer). */
+  private rematch(): void {
+    if (this.mode === "ai") {
+      this.humanColor = this.humanColor === "light" ? "dark" : "light";
+      this.orientation = this.humanColor;
+      this.renderShell();
+    }
+    void this.startNewGame();
+  }
+
+  private newOpponent(): void {
+    if (this.mode === "online") {
+      const tc = this.onlineTimeControl;
+      this.leaveOnlineRoom(false);
+      void this.startOnlineRoom("matchmake", tc);
+      return;
+    }
+    this.openCreateGameDialog("game");
   }
 
   private startComputerGame(tcId: string): void {
@@ -1586,6 +1760,9 @@ class LimakhosApp {
                     </button>
                   `,
                 ).join("")}
+                <button type="button" class="seg-btn ${
+                  TIME_CONTROLS.some((c) => c.id === this.timeControlId) ? "" : "is-custom"
+                }" data-tc-custom title="${escapeHtml(t.customTimeControl)}">${escapeHtml(t.homeCustom)}</button>
               </div>
             </div>
           </div>
@@ -1933,6 +2110,10 @@ class LimakhosApp {
       });
     });
 
+    this.root.querySelector("[data-tc-custom]")?.addEventListener("click", () => {
+      this.openCreateGameDialog("game");
+    });
+
     // Replay bar
     this.root.querySelector("#nav-start")?.addEventListener("click", () => {
       this.cursor = 0;
@@ -2124,6 +2305,7 @@ class LimakhosApp {
     return (
       TIME_CONTROLS.find((c) => c.id === this.timeControlId) ??
       LOBBY_TIME_CONTROLS.find((c) => c.id === this.timeControlId) ??
+      parseTimeControlId(this.timeControlId) ??
       TIME_CONTROLS[0]
     );
   }
@@ -2213,6 +2395,7 @@ class LimakhosApp {
     this.clearResignConfirm(false);
     this.cancelAnalysis();
     const mover = this.currentSnapshot.side_to_move;
+    const pliesBeforeMove = this.cursor;
     const hashes = this.historyHashesUpTo(this.cursor);
     let res: Awaited<ReturnType<MakhosEngineClient["applyMove"]>>;
     try {
@@ -2247,9 +2430,8 @@ class LimakhosApp {
     this.lastAnalysis = null;
     this.lastAnalysisMs = 0;
 
-    const tc = this.activeTimeControl();
-    if (tc.initialMs > 0 && (this.mode === "ai" || this.mode === "local")) {
-      this.clocksMs[mover] += tc.incrementMs;
+    if (this.mode === "ai" || this.mode === "local") {
+      this.clocksMs = clocksAfterMove(this.clocksMs, mover, pliesBeforeMove, this.activeTimeControl());
     }
     const outcome = this.effectiveOutcome();
     if (outcome.type !== "ongoing") {
@@ -2579,8 +2761,34 @@ class LimakhosApp {
     this.syncActionButtons();
   }
 
+  /** "Rematch" / "New opponent" buttons shown once a played game is over. */
+  private renderPostGameBar(): void {
+    const el = this.root.querySelector<HTMLElement>("#postgame-bar");
+    if (!el) return;
+    const t = this.t();
+    const over = this.effectiveOutcome().type !== "ongoing";
+    const playable = this.mode === "ai" || this.mode === "local";
+    const onlinePlayer = this.mode === "online" && this.onlineRole !== null && this.onlineRole !== "spectator";
+    const show = !this.reviewActive && over && this.timeline.length > 1 && (playable || onlinePlayer);
+    el.hidden = !show;
+    if (!show) {
+      el.innerHTML = "";
+      return;
+    }
+    const html = `${
+      playable
+        ? `<button type="button" class="li-btn is-primary" id="btn-rematch">${ICONS.rematch}<span>${escapeHtml(t.rematch)}</span></button>`
+        : ""
+    }<button type="button" class="li-btn" id="btn-new-opponent">${ICONS.newGame}<span>${escapeHtml(t.newOpponent)}</span></button>`;
+    if (el.innerHTML === html) return;
+    el.innerHTML = html;
+    el.querySelector("#btn-rematch")?.addEventListener("click", () => this.rematch());
+    el.querySelector("#btn-new-opponent")?.addEventListener("click", () => this.newOpponent());
+  }
+
   private syncActionButtons(): void {
     const t = this.t();
+    this.renderPostGameBar();
     const undoBtn = this.root.querySelector<HTMLButtonElement>("#btn-undo");
     if (undoBtn) {
       undoBtn.disabled = !this.canUndoNow();
@@ -2726,6 +2934,10 @@ class LimakhosApp {
       }
       if (this.helpEl) {
         this.toggleHelp(false);
+        handled = true;
+      }
+      if (this.createGameEl) {
+        this.closeCreateGameDialog();
         handled = true;
       }
       if (this.openNavMenu !== null) {
@@ -2879,6 +3091,9 @@ class LimakhosApp {
       const now = performance.now();
       const dt = now - this.lastTick;
       this.lastTick = now;
+      if (!clockShouldRun(this.activeTimeControl(), this.timeline.length - 1)) {
+        return;
+      }
       const side = this.currentSnapshot.side_to_move;
       this.clocksMs[side] = Math.max(0, this.clocksMs[side] - dt);
       if (this.clocksMs[side] <= 0) {
@@ -3311,6 +3526,19 @@ class LimakhosApp {
     void this.recordFinishedGame();
   }
 
+  /** Lichess-style clock: green while running, red + pulsing when low, with the increment shown. */
+  private clockHtml(color: Color, running: boolean, initialMs: number, incrementMs: number): string {
+    const ms = this.clocksMs[color];
+    const low = isLowTime(ms, initialMs);
+    const classes = ["player-clock"];
+    if (running) classes.push("is-running");
+    if (low && (running || ms <= 0)) classes.push("is-low");
+    if (ms <= 0) classes.push("is-flagged");
+    const inc =
+      incrementMs > 0 ? `<span class="player-clock-inc">+${Math.round(incrementMs / 1000)}</span>` : "";
+    return `<div class="${classes.join(" ")}">${formatClockMs(ms)}${inc}</div>`;
+  }
+
   private renderPlayerBars(): void {
     if (this.isPageMode()) return;
     const t = this.t();
@@ -3332,11 +3560,8 @@ class LimakhosApp {
         const offlineBadge =
           seat && !seat.connected ? `<span class="li-badge is-warn">${t.disconnected}</span>` : "";
         const running = timed && activeTurn === c;
-        const low = running && this.clocksMs[c] < 15_000;
         const clockHtml = timed
-          ? `<div class="player-clock ${running ? "is-running" : ""} ${low ? "is-low" : ""}">${formatClockMs(
-              this.clocksMs[c],
-            )}</div>`
+          ? this.clockHtml(c, running, s.initial_ms, s.increment_ms)
           : "";
         el.innerHTML = `
           <div class="player-info">
@@ -3370,11 +3595,8 @@ class LimakhosApp {
     const timed = tc.initialMs > 0 && (this.mode === "ai" || this.mode === "local");
     const renderBar = (el: HTMLElement, c: Color) => {
       const running = timed && activeTurn === c;
-      const low = running && this.clocksMs[c] < 15_000;
       const clockHtml = timed
-        ? `<div class="player-clock ${running ? "is-running" : ""} ${low ? "is-low" : ""}">${formatClockMs(
-            this.clocksMs[c],
-          )}</div>`
+        ? this.clockHtml(c, running, tc.initialMs, tc.incrementMs)
         : "";
       el.innerHTML = `
         <div class="player-info">

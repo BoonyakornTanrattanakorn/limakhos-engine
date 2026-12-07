@@ -2,13 +2,12 @@ import type { Color } from "../engine/types";
 import type { Messages } from "../i18n/messages";
 import { ICONS } from "../ui/icons";
 import type { GameRecord } from "../profile/history";
+import { timeCategory, type TimeCategory, type TimeControl } from "../play/timeControl";
 
-export interface LobbyTimeControl {
-  id: string;
-  label: string;
-  initialMs: number;
-  incrementMs: number;
-}
+export { timeCategory };
+export type { TimeCategory };
+
+export type LobbyTimeControl = TimeControl;
 
 /** Time controls offered on the home grid. */
 export const LOBBY_TIME_CONTROLS: ReadonlyArray<LobbyTimeControl> = [
@@ -24,18 +23,6 @@ export const LOBBY_TIME_CONTROLS: ReadonlyArray<LobbyTimeControl> = [
 
 /** Time controls the game server accepts for matchmaking. */
 export const ONLINE_TIME_CONTROL_IDS: ReadonlyArray<string> = ["3+2", "5+3", "12+5", "unlimited"];
-
-export type TimeCategory = "bullet" | "blitz" | "rapid" | "classical" | "unlimited";
-
-/** Lichess' rule: estimated duration = initial + 40 × increment. */
-export function timeCategory(initialMs: number, incrementMs: number): TimeCategory {
-  if (initialMs <= 0) return "unlimited";
-  const estimateSec = initialMs / 1000 + (incrementMs / 1000) * 40;
-  if (estimateSec < 179) return "bullet";
-  if (estimateSec < 479) return "blitz";
-  if (estimateSec < 1499) return "rapid";
-  return "classical";
-}
 
 export type HomeTab = "pairing" | "computer";
 export type HomeSide = Color | "random";
@@ -108,6 +95,14 @@ function tileHtml(t: Messages, tc: LobbyTimeControl, disabled: boolean): string 
     </button>`;
 }
 
+function customTileHtml(t: Messages): string {
+  return `
+    <button type="button" class="lobby-tile is-custom" data-home-create>
+      <span class="lobby-tile-time">${ICONS.settings}</span>
+      <span class="lobby-tile-cat">${t.homeCustom}</span>
+    </button>`;
+}
+
 export function renderRecentGamesHtml(
   t: Messages,
   games: GameRecord[],
@@ -137,7 +132,7 @@ export function renderHomeHtml(d: HomeViewData, locale: "th" | "en"): string {
   const tiles =
     d.tab === "pairing"
       ? pairingTiles.map((tc) => tileHtml(t, tc, !onlineOk)).join("")
-      : LOBBY_TIME_CONTROLS.map((tc) => tileHtml(t, tc, false)).join("");
+      : LOBBY_TIME_CONTROLS.map((tc) => tileHtml(t, tc, false)).join("") + customTileHtml(t);
 
   const pairingNote =
     d.tab === "pairing"
@@ -194,7 +189,7 @@ export function renderHomeHtml(d: HomeViewData, locale: "th" | "en"): string {
 
       <aside class="home-side">
         <div class="home-cta">
-          <button type="button" class="home-cta-btn" data-nav-mode="online">${ICONS.online}<span>${escape(t.homeCreateGame)}</span></button>
+          <button type="button" class="home-cta-btn" data-home-create>${ICONS.online}<span>${escape(t.homeCreateGame)}</span></button>
           <button type="button" class="home-cta-btn" data-nav-mode="local">${ICONS.local}<span>${escape(t.homePlayFriend)}</span></button>
           <button type="button" class="home-cta-btn" data-home-tab-cta="computer">${ICONS.ai}<span>${escape(t.homePlayComputerBtn)}</span></button>
         </div>
