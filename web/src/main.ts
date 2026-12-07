@@ -1,6 +1,7 @@
 import "./styles/app.css";
 import "./styles/board.css";
 import "./styles/review.css";
+import "./styles/puzzles.css";
 import {
   BLACK_FIRST_START_FEN,
   WHITE_FIRST_START_FEN,
@@ -50,6 +51,22 @@ import { BASICS_LESSONS, type BasicsLesson, type BasicsLessonStep } from "./stud
 import { FORMATIONS, OPENING_BOOK, matchOpeningHistory } from "./study/openings";
 import { PRACTICE_MODULES, type PracticeDrill, type PracticeModule } from "./study/practice";
 import { KON_MAKHOS_PUZZLES, type KonMakhosPuzzle } from "./study/puzzles";
+import {
+  loadPuzzleDatabase,
+  puzzlePlayerColor,
+  type PuzzleDatabase,
+  type PuzzleRecord,
+} from "./puzzles/data";
+import { PUZZLE_LABELS } from "./puzzles/labels";
+import { renderTrainerPanelHtml, type TrainerStatus, type TrainerTab } from "./puzzles/panel";
+import { pickPuzzle, STORM_PENALTY_SECONDS, STORM_SECONDS, stormTarget, streakTarget } from "./puzzles/picker";
+import { PuzzleRun } from "./puzzles/session";
+import {
+  loadProfile as loadPuzzleProfile,
+  recordResult as recordPuzzleResult,
+  saveProfile as savePuzzleProfile,
+  type PuzzleProfile,
+} from "./puzzles/storage";
 import { evalToLightPercent, formatClockMs, formatEvalLight } from "./ui/eval";
 import { ICONS } from "./ui/icons";
 import {
@@ -62,7 +79,7 @@ import {
   type UiTheme,
 } from "./ui/prefs";
 
-type PlayMode = "analysis" | "ai" | "local" | "online" | "basics" | "puzzles" | "practice";
+type PlayMode = "analysis" | "ai" | "local" | "online" | "basics" | "puzzles" | "practice" | "trainer";
 type NavMenuGroup = "play" | "learn" | "tools";
 type ToolMenuItem = "analysis" | "opening" | "import" | "review";
 
@@ -274,6 +291,39 @@ class LimakhosApp {
   private puzzleFailedAttempt = false;
   private puzzleRunSeq = 0;
 
+  // Puzzle trainer (mined puzzles): rated training, streak and storm
+  private trainerDb: PuzzleDatabase | null = null;
+  private trainerLoading = false;
+  private trainerError: string | null = null;
+  private trainerProfile: PuzzleProfile = loadPuzzleProfile();
+  private trainerTab: TrainerTab = "rated";
+  private trainerTheme: string | null = null;
+  private trainerPuzzle: PuzzleRecord | null = null;
+  private trainerRun: PuzzleRun | null = null;
+  private trainerStatus: TrainerStatus = "loading";
+  private trainerBusy = false;
+  private trainerRated = false;
+  private trainerDelta: number | null = null;
+  private trainerResultRecorded = false;
+  private trainerSeq = 0;
+  private trainerHintArrow: BoardArrow | null = null;
+  private trainerHintSquare: number | null = null;
+  private trainerPendingId: string | null = null;
+  private trainerAnimateNext = false;
+  private trainerRunState = {
+    started: false,
+    over: false,
+    score: 0,
+    mistakes: 0,
+    newBest: false,
+    skipAvailable: true,
+    remainingMs: STORM_SECONDS * 1000,
+  };
+  private trainerTimer: number | null = null;
+  private trainerTimerEnd = 0;
+  private trainerRunUsed = new Set<string>();
+  private trainerThemeCounts: Record<string, number> = {};
+
   private activeModuleIdx = 0;
   private activeDrillIdx = 0;
   private practiceLiveEval = false;
@@ -310,7 +360,12 @@ class LimakhosApp {
     const urlParams = new URLSearchParams(window.location.search);
     const urlRoom = urlParams.get("room")?.trim();
     const urlMode = urlParams.get("mode")?.trim().toLowerCase();
-    if (urlRoom) {
+    const urlPuzzle = urlParams.get("puzzle")?.trim();
+    if (urlPuzzle || urlMode === "trainer") {
+      this.mode = "trainer";
+      this.analysisEnabled = false;
+      this.trainerPendingId = urlPuzzle || null;
+    } else if (urlRoom) {
       this.mode = "online";
       this.analysisEnabled = false;
     } else if (
@@ -392,6 +447,7 @@ class LimakhosApp {
   private computeInitialDisplayFen(): string {
     if (this.mode === "basics") return this.activeBasicsStep().fen;
     if (this.mode === "puzzles") return this.activePuzzle().fen;
+    if (this.mode === "trainer") return this.trainerPuzzle?.fen ?? WHITE_FIRST_START_FEN;
     if (this.mode === "practice") return this.activePracticeDrill().fen;
     if (this.mode === "online") return WHITE_FIRST_START_FEN;
     return this.prefs.blackFirst ? BLACK_FIRST_START_FEN : WHITE_FIRST_START_FEN;
@@ -407,6 +463,8 @@ class LimakhosApp {
       this.orientation = this.displayPosition.sideToMove;
     } else if (this.mode === "practice") {
       this.orientation = this.activePracticeDrill().humanColor;
+    } else if (this.mode === "trainer") {
+      this.orientation = this.trainerPuzzle ? puzzlePlayerColor(this.trainerPuzzle.fen) : "light";
     }
   }
 
@@ -458,6 +516,8 @@ class LimakhosApp {
       await this.loadBasicsStep(this.activeBasicsLessonIdx, this.activeBasicsStepIdx);
     } else if (this.mode === "puzzles") {
       await this.loadPuzzle(this.activePuzzleIdx);
+    } else if (this.mode === "trainer") {
+      await this.enterTrainer();
     } else if (this.mode === "practice") {
       await this.loadPracticeDrill(this.activeModuleIdx, this.activeDrillIdx);
     } else {
@@ -521,6 +581,8 @@ class LimakhosApp {
         return t.modeBasics;
       case "puzzles":
         return t.modePuzzles;
+      case "trainer":
+        return t.modeTrainer;
       case "practice":
         return t.modePractice;
       case "online":
@@ -535,7 +597,7 @@ class LimakhosApp {
   private shouldShowEvalBar(): boolean {
     if (this.reviewActive) return true;
     if (!this.analysisEnabled) return false;
-    if (this.mode === "puzzles" || this.mode === "basics") return false;
+    if (this.mode === "puzzles" || this.mode === "basics" || this.mode === "trainer") return false;
     if (this.mode === "online" && this.onlineState?.status === "active") return false;
     if (this.mode === "practice" && !this.practiceLiveEval) return false;
     return true;
@@ -632,6 +694,7 @@ class LimakhosApp {
     this.clearResignConfirm(false);
     this.resetReviewState();
     this.cancelAnalysis();
+    if (this.mode === "trainer") this.leaveTrainer();
     this.initialBootCancelled = true;
     this.mode = nextMode;
     this.settingsOpen = false;
@@ -654,6 +717,8 @@ class LimakhosApp {
       void this.loadBasicsStep(this.activeBasicsLessonIdx, this.activeBasicsStepIdx);
     } else if (nextMode === "puzzles") {
       void this.loadPuzzle(this.activePuzzleIdx);
+    } else if (nextMode === "trainer") {
+      void this.enterTrainer();
     } else if (nextMode === "practice") {
       void this.loadPracticeDrill(this.activeModuleIdx, this.activeDrillIdx);
     } else {
@@ -672,7 +737,11 @@ class LimakhosApp {
     };
 
     const isPlayGroup = this.mode === "ai" || this.mode === "online" || this.mode === "local";
-    const isLearnGroup = this.mode === "basics" || this.mode === "practice" || this.mode === "puzzles";
+    const isLearnGroup =
+      this.mode === "basics" ||
+      this.mode === "practice" ||
+      this.mode === "puzzles" ||
+      this.mode === "trainer";
     const isToolsGroup = this.mode === "analysis";
 
     const navHtml = `
@@ -724,6 +793,10 @@ class LimakhosApp {
           <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "practice" ? "is-active" : ""}" data-nav-mode="practice">
             ${ICONS.practice}
             <span>${escapeHtml(t.modePractice)}</span>
+          </button>
+          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "trainer" ? "is-active" : ""}" data-nav-mode="trainer">
+            ${ICONS.trainer}
+            <span>${escapeHtml(t.modeTrainer)}</span>
           </button>
           <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "puzzles" ? "is-active" : ""}" data-nav-mode="puzzles">
             ${ICONS.puzzles}
@@ -1138,7 +1211,12 @@ class LimakhosApp {
       `;
     }
 
-    if (this.mode === "basics" || this.mode === "puzzles" || this.mode === "practice") {
+    if (
+      this.mode === "basics" ||
+      this.mode === "puzzles" ||
+      this.mode === "practice" ||
+      this.mode === "trainer"
+    ) {
       return `<div id="study-panel" class="online-stack"></div>`;
     }
 
@@ -1439,6 +1517,8 @@ class LimakhosApp {
         void this.loadBasicsStep(this.activeBasicsLessonIdx, this.activeBasicsStepIdx);
       } else if (this.mode === "puzzles") {
         void this.loadPuzzle(this.activePuzzleIdx);
+      } else if (this.mode === "trainer") {
+        if (this.trainerPuzzle) void this.startTrainerPuzzle(this.trainerPuzzle);
       } else if (this.mode === "practice") {
         void this.loadPracticeDrill(this.activeModuleIdx, this.activeDrillIdx);
       } else {
@@ -1623,6 +1703,13 @@ class LimakhosApp {
         (this.puzzleStatus === "solving" || this.puzzleStatus === "wrong")
       );
     }
+    if (this.mode === "trainer") {
+      return (
+        this.isAtLatestPly() &&
+        !this.trainerBusy &&
+        (this.trainerStatus === "solving" || this.trainerStatus === "wrong")
+      );
+    }
     if (this.mode === "practice") {
       return (
         this.isAtLatestPly() &&
@@ -1654,6 +1741,10 @@ class LimakhosApp {
     }
     if (this.mode === "puzzles") {
       await this.handlePuzzleUserMove(move);
+      return;
+    }
+    if (this.mode === "trainer") {
+      await this.handleTrainerUserMove(move);
       return;
     }
     this.practiceHintArrow = null;
@@ -1974,6 +2065,7 @@ class LimakhosApp {
       this.reviewActive ||
       this.mode === "online" ||
       this.mode === "puzzles" ||
+      this.mode === "trainer" ||
       this.mode === "basics" ||
       this.cursor === 0 ||
       this.aiThinking
@@ -1982,7 +2074,7 @@ class LimakhosApp {
 
   private canResignNow(): boolean {
     if (this.reviewActive) return false;
-    if (this.mode === "puzzles" || this.mode === "basics") return false;
+    if (this.mode === "puzzles" || this.mode === "basics" || this.mode === "trainer") return false;
     if (this.effectiveOutcome().type !== "ongoing") return false;
     if (this.mode === "online") {
       return Boolean(
@@ -2451,6 +2543,9 @@ class LimakhosApp {
     if (this.mode === "puzzles") {
       return this.puzzleHintArrow ? [this.puzzleHintArrow] : [];
     }
+    if (this.mode === "trainer") {
+      return this.trainerHintArrow ? [this.trainerHintArrow] : [];
+    }
     const arrows: BoardArrow[] = [];
     if (this.reviewActive) {
       const best = this.review?.positions[this.cursor]?.best;
@@ -2488,6 +2583,10 @@ class LimakhosApp {
   }
 
   private syncBoard(): void {
+    if (this.trainerAnimateNext) {
+      this.trainerAnimateNext = false;
+      this.board.animateNextMove();
+    }
     this.board.setState({
       pieces: this.currentSnapshot?.pieces ?? this.displayPosition.pieces,
       legalMoves: this.currentSnapshot?.legal_moves ?? [],
@@ -2504,6 +2603,9 @@ class LimakhosApp {
 
   /** Move-quality mark drawn on the destination square of the move that led to the shown position. */
   private computeReviewBadge(): BoardBadge | null {
+    if (this.mode === "trainer" && this.trainerHintSquare !== null) {
+      return { square: this.trainerHintSquare, label: "?", color: "#e68f00" };
+    }
     if (!this.reviewActive || !this.review) return null;
     const mv = this.review.moves.find((m) => m.ply === this.cursor);
     if (!mv || mv.cls === "forced") return null;
@@ -2520,7 +2622,12 @@ class LimakhosApp {
     if (this.mode === "online") {
       this.renderOnlinePanel();
     }
-    if (this.mode === "basics" || this.mode === "puzzles" || this.mode === "practice") {
+    if (
+      this.mode === "basics" ||
+      this.mode === "puzzles" ||
+      this.mode === "practice" ||
+      this.mode === "trainer"
+    ) {
       this.renderStudyPanel();
     }
     this.renderEvalBar();
@@ -3098,6 +3205,7 @@ class LimakhosApp {
       this.reviewActive ||
       (this.mode === "online" && this.onlineState?.status === "active") ||
       this.mode === "puzzles" ||
+      this.mode === "trainer" ||
       this.mode === "basics" ||
       (this.mode === "practice" && !this.practiceLiveEval)
     ) {
@@ -3641,7 +3749,13 @@ class LimakhosApp {
 
   /** Review needs a finished game (or the analysis board) with at least one move and a synced timeline. */
   private canReviewNow(): boolean {
-    if (this.mode === "online" || this.mode === "basics" || this.mode === "puzzles" || this.mode === "practice") {
+    if (
+      this.mode === "online" ||
+      this.mode === "basics" ||
+      this.mode === "puzzles" ||
+      this.mode === "trainer" ||
+      this.mode === "practice"
+    ) {
       return false;
     }
     if (this.aiThinking || !this.currentSnapshot) return false;
@@ -4065,6 +4179,506 @@ class LimakhosApp {
     }
   }
 
+  // --- Puzzle trainer (mined puzzles; offline WASM) ---
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  private trainerStale(seq: number): boolean {
+    return seq !== this.trainerSeq || this.mode !== "trainer";
+  }
+
+  private saveTrainerProfile(): void {
+    savePuzzleProfile(this.trainerProfile);
+  }
+
+  private setTrainerUrl(id: string | null): void {
+    const url = new URL(window.location.href);
+    if (id) {
+      url.searchParams.set("puzzle", id);
+      url.searchParams.delete("mode");
+    } else {
+      url.searchParams.delete("puzzle");
+    }
+    window.history.replaceState({}, "", url.toString());
+  }
+
+  private leaveTrainer(): void {
+    this.trainerSeq += 1;
+    this.stopTrainerTimer();
+    this.trainerBusy = false;
+    this.trainerHintArrow = null;
+    this.trainerHintSquare = null;
+    this.setTrainerUrl(null);
+  }
+
+  private async ensureTrainerDb(): Promise<PuzzleDatabase | null> {
+    if (this.trainerDb) return this.trainerDb;
+    this.trainerLoading = true;
+    this.trainerError = null;
+    this.renderStudyPanel();
+    try {
+      this.trainerDb = await loadPuzzleDatabase();
+      this.trainerThemeCounts = {};
+      for (const p of this.trainerDb.puzzles) {
+        for (const th of p.themes) {
+          this.trainerThemeCounts[th] = (this.trainerThemeCounts[th] ?? 0) + 1;
+        }
+      }
+    } catch (err) {
+      this.trainerError = err instanceof Error ? err.message : String(err);
+    }
+    this.trainerLoading = false;
+    return this.trainerDb;
+  }
+
+  private async enterTrainer(): Promise<void> {
+    this.initialBootCancelled = true;
+    this.stopClock();
+    this.cancelAnalysis();
+    this.forcedOutcome = null;
+    this.aiThinking = false;
+    const seq = ++this.trainerSeq;
+    this.trainerStatus = "loading";
+    this.trainerBusy = true;
+    const db = await this.ensureTrainerDb();
+    if (this.trainerStale(seq)) return;
+    this.renderStudyPanel();
+    if (!db) return;
+    const pending = this.trainerPendingId;
+    this.trainerPendingId = null;
+    const requested = pending ? (db.byId.get(pending) ?? null) : null;
+    this.trainerTab = "rated";
+    const puzzle = requested ?? this.nextTrainerPuzzle();
+    if (puzzle) await this.startTrainerPuzzle(puzzle);
+  }
+
+  private nextTrainerPuzzle(): PuzzleRecord | null {
+    const db = this.trainerDb;
+    if (!db) return null;
+    let target = this.trainerProfile.rating;
+    let theme: string | null = null;
+    let exclude: Set<string>;
+    if (this.trainerTab === "rated") {
+      theme = this.trainerTheme;
+      exclude = new Set(this.trainerProfile.attempted);
+      if (this.trainerPuzzle) exclude.add(this.trainerPuzzle.id);
+    } else {
+      target =
+        this.trainerTab === "streak"
+          ? streakTarget(this.trainerRunState.score)
+          : stormTarget(this.trainerRunState.score);
+      exclude = this.trainerRunUsed;
+    }
+    return pickPuzzle(db.puzzles, { target, theme, exclude });
+  }
+
+  private async startTrainerPuzzle(puzzle: PuzzleRecord): Promise<void> {
+    const seq = ++this.trainerSeq;
+    this.stopClock();
+    this.cancelAnalysis();
+    this.forcedOutcome = null;
+    this.aiThinking = false;
+    this.trainerPuzzle = puzzle;
+    this.trainerRun = new PuzzleRun(puzzle);
+    this.trainerRated =
+      this.trainerTab === "rated" && !this.trainerProfile.attempted.includes(puzzle.id);
+    this.trainerDelta = null;
+    this.trainerResultRecorded = false;
+    this.trainerHintArrow = null;
+    this.trainerHintSquare = null;
+    this.trainerBusy = true;
+    this.trainerStatus = "setup";
+    this.trainerRunUsed.add(puzzle.id);
+    this.setTrainerUrl(this.trainerTab === "rated" ? puzzle.id : null);
+    this.seedInitialDisplayState(puzzle.fen);
+    this.syncBoard();
+    this.refreshPanels();
+    try {
+      const snap = await this.engine.inspect(puzzle.fen);
+      if (this.trainerStale(seq)) return;
+      this.orientation = puzzlePlayerColor(puzzle.fen);
+      this.timeline = [{ fen: snap.fen, hash: snap.hash, notation: null, lastMove: null }];
+      this.cursor = 0;
+      this.currentSnapshot = snap;
+      this.syncBoard();
+      this.refreshPanels();
+      await this.sleep(this.trainerTab === "storm" ? 150 : 650);
+      if (this.trainerStale(seq)) return;
+      this.trainerAnimateNext = true;
+      await this.commitNotation(puzzle.setup);
+      if (this.trainerStale(seq)) return;
+      this.trainerBusy = false;
+      this.trainerStatus = "solving";
+      this.syncBoard();
+      this.refreshPanels();
+    } catch (err) {
+      if (!this.trainerStale(seq)) this.handleEngineError(err);
+    }
+  }
+
+  private recordTrainerResult(ok: boolean): void {
+    const puzzle = this.trainerPuzzle;
+    if (!puzzle || this.trainerResultRecorded || this.trainerTab !== "rated") return;
+    const out = recordPuzzleResult(this.trainerProfile, puzzle, ok, this.trainerRated);
+    this.trainerProfile = out.profile;
+    this.trainerDelta = out.item.delta;
+    this.trainerResultRecorded = true;
+    this.saveTrainerProfile();
+  }
+
+  private async handleTrainerUserMove(move: MoveDto): Promise<void> {
+    const run = this.trainerRun;
+    if (!run || !run.active || !this.currentSnapshot) return;
+    const seq = this.trainerSeq;
+    const wasFailed = run.failed;
+    const res = run.attempt(move);
+
+    if (res.kind === "wrong") {
+      this.trainerStatus = "wrong";
+      this.trainerHintArrow = {
+        from: move.from,
+        to: move.to,
+        path: move.path,
+        color: "#cc3333",
+        opacity: 0.85,
+        width: 14,
+      };
+      this.trainerHintSquare = null;
+      if (!wasFailed) this.onTrainerFailed();
+      this.syncBoard();
+      this.renderStudyPanel();
+      return;
+    }
+
+    this.trainerHintArrow = null;
+    this.trainerHintSquare = null;
+    this.trainerStatus = "solving";
+    this.trainerBusy = true;
+    await this.commitNotation(move.long_notation);
+    if (this.trainerStale(seq)) return;
+    if (res.reply) {
+      this.syncBoard();
+      this.renderStudyPanel();
+      await this.sleep(this.trainerTab === "storm" ? 120 : 420);
+      if (this.trainerStale(seq)) return;
+      this.trainerAnimateNext = true;
+      await this.commitNotation(res.reply);
+      if (this.trainerStale(seq)) return;
+    }
+    this.trainerBusy = false;
+    if (res.finished) {
+      this.onTrainerSolved();
+    } else {
+      this.syncBoard();
+      this.renderStudyPanel();
+    }
+  }
+
+  /** First mistake on a puzzle. */
+  private onTrainerFailed(): void {
+    if (this.trainerTab === "rated") {
+      this.recordTrainerResult(false);
+    } else if (this.trainerTab === "streak") {
+      void this.revealTrainerSolution().then(() => this.finishTrainerRun());
+    } else if (this.trainerTab === "storm") {
+      this.trainerRunState.mistakes += 1;
+      this.trainerTimerEnd -= STORM_PENALTY_SECONDS * 1000;
+      const seq = this.trainerSeq;
+      this.trainerBusy = true;
+      window.setTimeout(() => {
+        if (this.trainerStale(seq) || !this.trainerRunState.started || this.trainerRunState.over) return;
+        void this.advanceTrainerRun();
+      }, 600);
+    }
+  }
+
+  private onTrainerSolved(): void {
+    this.trainerStatus = "solved";
+    const run = this.trainerRun;
+    if (this.trainerTab === "rated") {
+      if (run && !run.failed) this.recordTrainerResult(true);
+    } else if (this.trainerRunState.started && !this.trainerRunState.over) {
+      this.trainerRunState.score += 1;
+      const seq = this.trainerSeq;
+      this.trainerBusy = true;
+      window.setTimeout(
+        () => {
+          if (this.trainerStale(seq) || this.trainerRunState.over) return;
+          void this.advanceTrainerRun();
+        },
+        this.trainerTab === "storm" ? 200 : 700,
+      );
+    }
+    this.syncBoard();
+    this.renderStudyPanel();
+  }
+
+  private showTrainerHint(): void {
+    const run = this.trainerRun;
+    if (!run || !run.active || !this.currentSnapshot) return;
+    const expected = run.expected();
+    const match = this.currentSnapshot.legal_moves.find((m) => m.long_notation === expected);
+    if (!match) return;
+    const level = run.nextHint();
+    if (level === 1) {
+      this.trainerHintSquare = match.from;
+      this.trainerHintArrow = null;
+    } else {
+      this.trainerHintSquare = null;
+      this.trainerHintArrow = {
+        from: match.from,
+        to: match.to,
+        path: match.path,
+        color: "#e68f00",
+        opacity: 0.9,
+        width: 14,
+      };
+    }
+    this.syncBoard();
+    this.renderStudyPanel();
+  }
+
+  private async revealTrainerSolution(): Promise<void> {
+    const run = this.trainerRun;
+    if (!run || !run.active) return;
+    const seq = this.trainerSeq;
+    const rest = run.reveal();
+    this.recordTrainerResult(false);
+    this.trainerStatus = "revealed";
+    this.trainerHintArrow = null;
+    this.trainerHintSquare = null;
+    this.trainerBusy = true;
+    this.syncBoard();
+    this.renderStudyPanel();
+    for (const tok of rest) {
+      await this.sleep(560);
+      if (this.trainerStale(seq)) return;
+      this.trainerAnimateNext = true;
+      await this.commitNotation(tok);
+      if (this.trainerStale(seq)) return;
+    }
+    this.trainerBusy = false;
+    this.syncBoard();
+    this.renderStudyPanel();
+  }
+
+  private async advanceTrainerRun(): Promise<void> {
+    const puzzle = this.nextTrainerPuzzle();
+    if (puzzle) await this.startTrainerPuzzle(puzzle);
+  }
+
+  private async goToNextTrainerPuzzle(): Promise<void> {
+    const puzzle = this.nextTrainerPuzzle();
+    if (puzzle) await this.startTrainerPuzzle(puzzle);
+  }
+
+  private stopTrainerTimer(): void {
+    if (this.trainerTimer !== null) {
+      window.clearInterval(this.trainerTimer);
+      this.trainerTimer = null;
+    }
+  }
+
+  private async startTrainerRun(): Promise<void> {
+    this.stopTrainerTimer();
+    this.trainerRunUsed.clear();
+    this.trainerRunState = {
+      started: true,
+      over: false,
+      score: 0,
+      mistakes: 0,
+      newBest: false,
+      skipAvailable: true,
+      remainingMs: STORM_SECONDS * 1000,
+    };
+    if (this.trainerTab === "storm") {
+      this.trainerTimerEnd = performance.now() + STORM_SECONDS * 1000;
+      this.trainerTimer = window.setInterval(() => this.tickTrainerTimer(), 200);
+    }
+    await this.advanceTrainerRun();
+  }
+
+  private tickTrainerTimer(): void {
+    const remaining = this.trainerTimerEnd - performance.now();
+    this.trainerRunState.remainingMs = Math.max(0, remaining);
+    if (remaining <= 0) {
+      this.finishTrainerRun();
+      return;
+    }
+    const clock = this.root.querySelector<HTMLElement>("#pz-storm-clock");
+    if (clock) {
+      const total = Math.ceil(remaining / 1000);
+      clock.textContent = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+      clock.classList.toggle("is-low", remaining <= 15_000);
+    }
+  }
+
+  private finishTrainerRun(): void {
+    if (!this.trainerRunState.started || this.trainerRunState.over) return;
+    this.stopTrainerTimer();
+    this.trainerSeq += 1;
+    this.trainerBusy = true;
+    const state = this.trainerRunState;
+    state.over = true;
+    state.remainingMs = this.trainerTab === "storm" ? 0 : state.remainingMs;
+    if (this.trainerTab === "streak") {
+      state.newBest = state.score > this.trainerProfile.streakRunBest;
+      if (state.newBest) this.trainerProfile = { ...this.trainerProfile, streakRunBest: state.score };
+    } else {
+      state.newBest = state.score > this.trainerProfile.stormBest;
+      if (state.newBest) this.trainerProfile = { ...this.trainerProfile, stormBest: state.score };
+    }
+    this.saveTrainerProfile();
+    this.syncBoard();
+    this.renderStudyPanel();
+  }
+
+  private setTrainerTab(tab: TrainerTab): void {
+    if (tab === this.trainerTab) return;
+    this.stopTrainerTimer();
+    this.trainerSeq += 1;
+    this.trainerTab = tab;
+    this.trainerRunState = {
+      started: false,
+      over: false,
+      score: 0,
+      mistakes: 0,
+      newBest: false,
+      skipAvailable: true,
+      remainingMs: STORM_SECONDS * 1000,
+    };
+    this.trainerRunUsed.clear();
+    this.trainerHintArrow = null;
+    this.trainerHintSquare = null;
+    if (tab === "rated") {
+      void this.goToNextTrainerPuzzle();
+    } else {
+      // Idle until "start": keep the last position on the board but frozen.
+      this.setTrainerUrl(null);
+      this.trainerBusy = true;
+      this.syncBoard();
+      this.renderStudyPanel();
+    }
+  }
+
+  private trainerBestForTab(): number {
+    return this.trainerTab === "streak" ? this.trainerProfile.streakRunBest : this.trainerProfile.stormBest;
+  }
+
+  private renderTrainerPanel(): void {
+    if (!this.studyPanelEl) return;
+    const labels = PUZZLE_LABELS[this.locale];
+    const puzzle = this.trainerPuzzle;
+    const run = this.trainerRunState;
+    const html = renderTrainerPanelHtml(
+      {
+        tab: this.trainerTab,
+        loading: this.trainerLoading,
+        error: this.trainerError,
+        puzzleId: puzzle?.id ?? null,
+        puzzleRating: puzzle?.rating ?? null,
+        themes: puzzle?.themes ?? [],
+        playerColor: puzzle ? puzzlePlayerColor(puzzle.fen) : "light",
+        status: this.trainerStatus,
+        rated: this.trainerRated,
+        hintLevel: this.trainerRun?.hintLevel ?? 0,
+        rating: this.trainerProfile.rating,
+        delta: this.trainerDelta,
+        streak: this.trainerProfile.streak,
+        history: this.trainerProfile.history,
+        theme: this.trainerTheme,
+        themeCounts: this.trainerThemeCounts,
+        run: {
+          started: run.started,
+          over: run.over,
+          score: run.score,
+          best: Math.max(this.trainerBestForTab(), run.over ? run.score : 0),
+          newBest: run.newBest,
+          skipAvailable: run.skipAvailable,
+          remainingMs: run.remainingMs,
+          mistakes: run.mistakes,
+        },
+      },
+      labels,
+    );
+    this.studyPanelEl.innerHTML = html;
+    const el = this.studyPanelEl;
+    el.querySelectorAll<HTMLButtonElement>("[data-pz-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => this.setTrainerTab(btn.dataset.pzTab as TrainerTab));
+    });
+    el.querySelectorAll<HTMLButtonElement>("[data-pz-action]").forEach((btn) => {
+      btn.addEventListener("click", () => this.handleTrainerAction(btn.dataset.pzAction ?? ""));
+    });
+    el.querySelectorAll<HTMLButtonElement>("[data-pz-open]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = this.trainerDb?.byId.get(btn.dataset.pzOpen ?? "");
+        if (!target) return;
+        if (this.trainerTab !== "rated") {
+          this.stopTrainerTimer();
+          this.trainerTab = "rated";
+        }
+        void this.startTrainerPuzzle(target);
+      });
+    });
+    el.querySelector<HTMLSelectElement>("#pz-theme-filter")?.addEventListener("change", (ev) => {
+      const value = (ev.target as HTMLSelectElement).value;
+      this.trainerTheme = value || null;
+      void this.goToNextTrainerPuzzle();
+    });
+  }
+
+  private handleTrainerAction(action: string): void {
+    switch (action) {
+      case "hint":
+        this.showTrainerHint();
+        break;
+      case "solution":
+        void this.revealTrainerSolution();
+        break;
+      case "retry":
+        if (this.trainerRun?.status === "wrong") {
+          this.trainerRun.status = "solving";
+          this.trainerStatus = "solving";
+          this.trainerHintArrow = null;
+          this.trainerHintSquare = null;
+          this.syncBoard();
+          this.renderStudyPanel();
+        }
+        break;
+      case "next":
+        void this.goToNextTrainerPuzzle();
+        break;
+      case "skip":
+        if (this.trainerRunState.skipAvailable && this.trainerStatus === "solving") {
+          this.trainerRunState.skipAvailable = false;
+          void this.advanceTrainerRun();
+        }
+        break;
+      case "run-start":
+        void this.startTrainerRun();
+        break;
+      case "reload":
+        this.trainerError = null;
+        void this.enterTrainer();
+        break;
+      case "copy": {
+        const id = this.trainerPuzzle?.id;
+        if (!id) break;
+        const url = new URL(window.location.href);
+        url.search = "";
+        url.searchParams.set("puzzle", id);
+        const labels = PUZZLE_LABELS[this.locale];
+        void navigator.clipboard
+          ?.writeText(url.toString())
+          .then(() => this.showToast(labels.linkCopied))
+          .catch(() => this.showToast(url.toString()));
+        break;
+      }
+    }
+  }
+
   private async loadPracticeDrill(moduleIdx: number, drillIdx: number): Promise<void> {
     this.initialBootCancelled = true;
     this.clearResignConfirm(false);
@@ -4256,6 +4870,11 @@ class LimakhosApp {
     if (!this.studyPanelEl) return;
     const t = this.t();
     const isTh = this.locale === "th";
+
+    if (this.mode === "trainer") {
+      this.renderTrainerPanel();
+      return;
+    }
 
     if (this.mode === "basics") {
       const lesson = this.activeBasicsLesson();

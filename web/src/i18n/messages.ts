@@ -99,6 +99,7 @@ export interface Messages {
   openingFirstMover: string;
   openingSecondMover: string;
   modePuzzles: string;
+  modeTrainer: string;
   modePractice: string;
   puzzleTitle: string;
   puzzleRating: string;
@@ -284,7 +285,8 @@ export const MESSAGES: Record<Locale, Messages> = {
     openingStartHint: "Pick a formation or play a book move to explore canonical Thai openings:",
     openingFirstMover: "Light (1st)",
     openingSecondMover: "Dark (2nd)",
-    modePuzzles: "Puzzles",
+    modePuzzles: "Kon Makhos",
+    modeTrainer: "Puzzles",
     modePractice: "Practice",
     puzzleTitle: "Kon Makhos Puzzles (กลหมากฮอส)",
     puzzleRating: "Puzzle Rating",
@@ -491,6 +493,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     openingFirstMover: "ฝ่ายเดินก่อน (1–8)",
     openingSecondMover: "ฝ่ายเดินหลัง (25–32)",
     modePuzzles: "กลหมากฮอส",
+    modeTrainer: "โจทย์หมากฮอส",
     modePractice: "ฝึกซ้อม",
     puzzleTitle: "ปริศนากลหมากฮอส (Kon Makhos)",
     puzzleRating: "เรตติ้งกลหมาก",

@@ -67,6 +67,7 @@ export class MakhosBoard {
   private svgLayer: SVGSVGElement;
   private state: BoardState;
   private onMove: OnMoveSelected;
+  private animateNext = false;
 
   /** Current multi-step prefix selected by the user (e.g. `[5]` or `[5, 14]`). */
   private selectedPrefix: number[] = [];
@@ -115,6 +116,11 @@ export class MakhosBoard {
     window.addEventListener("pointerup", this.handlePointerUp);
 
     this.render();
+  }
+
+  /** Slide the piece of the last move from its origin on the next render (opponent / scripted moves). */
+  animateNextMove(): void {
+    this.animateNext = true;
   }
 
   setState(next: Partial<BoardState>): void {
@@ -483,6 +489,27 @@ export class MakhosBoard {
 
       this.piecesLayer.appendChild(el);
     }
+    this.playPendingSlide();
+  }
+
+  private playPendingSlide(): void {
+    if (!this.animateNext) return;
+    this.animateNext = false;
+    const last = this.state.lastMove;
+    if (!last || last.from === last.to) return;
+    const mover = this.piecesLayer.querySelector<HTMLElement>(`[data-square="${last.to}"]`);
+    if (!mover) return;
+    const start = squareToDisplayCell(last.from, this.state.orientation);
+    const endLeft = mover.style.left;
+    const endTop = mover.style.top;
+    mover.style.transition = "none";
+    mover.style.left = `${start.displayCol * 12.5}%`;
+    mover.style.top = `${start.displayRow * 12.5}%`;
+    mover.style.zIndex = "6";
+    void mover.offsetWidth;
+    mover.style.transition = "left 300ms ease-in-out, top 300ms ease-in-out";
+    mover.style.left = endLeft;
+    mover.style.top = endTop;
   }
 
   private cellCenterSvg(cell: LogicalCell): { x: number; y: number } {
