@@ -22,7 +22,7 @@ use crate::types::{
     LobbyCreateRequest, ReserveSeat, RoomInit, RoomNotification, RoomSummary, RoomsResponse,
     LOBBY_CREATE_PATH, LOBBY_NOTIFY_PATH, LOBBY_ROOMS_PATH, ROOM_INIT_PATH, ROOM_RESERVE_PATH,
 };
-use crate::validate::hex_encode;
+use crate::validate::{hex_encode, ROOM_ID_BYTES};
 
 #[derive(Deserialize)]
 struct RoomRow {
@@ -34,7 +34,7 @@ fn now_ms() -> u64 {
 }
 
 fn new_room_id() -> String {
-    let mut bytes = [0u8; 4];
+    let mut bytes = [0u8; ROOM_ID_BYTES];
     if getrandom::getrandom(&mut bytes).is_err() {
         bytes = (now_ms() as u32).to_le_bytes();
     }

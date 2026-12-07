@@ -13,7 +13,7 @@ use crate::types::{
     MeResponse, NeedsUsernameResponse, RoomSummary, RoomsResponse, UserRecord, LOBBY_CREATE_PATH,
     LOBBY_ROOMS_PATH, USER_HEADER,
 };
-use crate::validate::{generate_session_token, validate_username, SESSION_TTL_SECS};
+use crate::validate::{generate_session_token, is_valid_room_id, validate_username, SESSION_TTL_SECS};
 use std::future::Future;
 use std::task::Poll;
 use worker::wasm_bindgen::JsValue;
@@ -163,7 +163,9 @@ fn query_param(req: &Request, key: &str) -> Option<String> {
         .filter(|v| !v.trim().is_empty())
 }
 
-/// Resolve an optional session token to its user (bad / expired token = guest, like makhos-server).
+/// Resolve an optional session token to its user. A missing / blank token is a guest (`None`); an
+/// unknown or expired token also yields `None`, so callers that must not silently downgrade to a
+/// guest (the WebSocket upgrade) check for a supplied token themselves.
 async fn user_for_token(db: &D1Database, token: Option<&str>) -> Result<Option<UserRecord>> {
     match token {
         Some(t) if !t.trim().is_empty() => db::get_user_by_session(db, t.trim()).await,
@@ -387,13 +389,6 @@ async fn create_room(mut req: Request, env: Env) -> Result<Response> {
     Ok(Response::from_json(&result)?.with_status(201))
 }
 
-/// Room ids are short URL-safe tokens; anything else cannot exist, so skip the Durable Object hit.
-fn valid_room_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
 /// `GET /ws/room/:id?token=&name=&role=` — resolve the session user, forward the upgrade to the
 /// room's Durable Object with `USER_HEADER` (JSON `UserRecord`; any client-supplied value is
 /// stripped), and return its response untouched (so an unknown room's 404 flows through).
@@ -406,7 +401,7 @@ async fn ws_room(req: Request, env: Env, id: &str) -> Result<Response> {
     if !is_upgrade {
         return json_error(426, "Expected WebSocket upgrade");
     }
-    if !valid_room_id(id) {
+    if !is_valid_room_id(id) {
         return json_error(404, format!("Room '{id}' not found"));
     }
 
@@ -415,6 +410,11 @@ async fn ws_room(req: Request, env: Env, id: &str) -> Result<Response> {
         Some(_) => user_for_token(&db::database(&env)?, token.as_deref()).await?,
         None => None,
     };
+    if token.is_some() && user.is_none() {
+        // A token was supplied but does not resolve (expired, logged out, forged): do not let the
+        // client silently play on as a guest; it must sign in again.
+        return json_error(401, "Invalid or expired session token");
+    }
 
     let mut fwd = req.clone_mut()?;
     {

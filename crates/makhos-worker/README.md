@@ -55,6 +55,10 @@ The release profile is `opt-level = "s"`, `lto = true`.
 5. runs the scenarios against the real API and WebSockets, then kills the whole wrangler/workerd tree (also
    after a failure or Ctrl+C; Windows and Linux) and deletes the temp dir.
 
+Scenarios also cover: private rooms hidden from the lobby list, guests only spectating rated rooms, concurrent
+rated games of one user (no lost rating update), a 401 for an unresolvable WebSocket token and 404s for malformed
+room ids.
+
 Exit code is non-zero if any scenario fails. Flags: `--slow` (3+2 flag/alarm scenarios; blitz 3+2 is the
 shortest timed control, so they wait 182 s but run in parallel with everything else), `--only <substring>`
 (filter scenarios), `--keep` (keep the temp dir with `wrangler.log` and the local state). Env: `IDLE_MS`
@@ -86,6 +90,15 @@ entry which calls `api::handle`. See the table in `src/lib.rs`.
 
 Rule: anything with logic goes in a pure module that takes `now_ms` / ids as arguments; glue files
 only translate between `worker::*` and those pure functions.
+
+## Game-end durability
+
+At game end `RoomDO` first persists the finish (moves, `finished_at_ms`, outcome, `archived = false`, an attempt
+lease) and sets an alarm, and only then calls D1. `archived` becomes true only after a successful, idempotent D1
+batch (`game_store::archive_game`); on failure the room retries from its alarm with a 30 s -> 10 min back-off and is
+never wiped while unarchived, until it gives up after 24 h (logging the game record with `console_error`).
+Rated rating updates use optimistic concurrency on the users' `(rating, rd, volatility)` (see the comment on
+`archive_game`). Lobby notifications carry a `rev` so out-of-order deliveries cannot resurrect a finished room.
 
 ## Bundle size
 

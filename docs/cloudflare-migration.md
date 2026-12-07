@@ -98,6 +98,10 @@ Game end = one atomic `DB.batch([...])`: insert game + update both users' rating
   `Hub::create_or_matchmake` / `list_rooms`. Calls RoomDO `/init` and a RoomDO `/join-reserved` (or the
   equivalent) when matching. RoomDO reports `started` / `finished` / `deleted` back so the list stays correct.
 - Keep its state in DO SQLite or in memory + storage; it must survive eviction.
+- `GET /rooms` lists only public, non-finished rooms (newest first, max 50); private rooms are reachable by link only.
+  Notifications carry a `rev`; stale ones and anything after `finished`/`deleted` are ignored.
+- Rated rooms never seat guests (they spectate). A finished game is only wiped after its D1 archive succeeded
+  (retry alarm with back-off, give up after 24 h).
 
 ## Frontend changes (`web/`)
 - Replace login/register form with the Google button + first-time username prompt; logout button.

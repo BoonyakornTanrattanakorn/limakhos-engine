@@ -544,6 +544,11 @@ pub struct RoomNotification {
     pub kind: RoomEventKind,
     /// Fresh summary (absent for `Deleted`).
     pub summary: Option<RoomSummary>,
+    /// Monotonically increasing per room (epoch ms, bumped so it never repeats): the lobby
+    /// ignores a notification whose `rev` is not newer than the last one it applied, because
+    /// separate subrequests may arrive out of order. `0` = unversioned (always applied).
+    #[serde(default)]
+    pub rev: u64,
 }
 
 #[cfg(test)]
@@ -624,7 +629,12 @@ mod tests {
             room_id: "abc".into(),
             kind: RoomEventKind::Deleted,
             summary: None,
+            rev: 7,
         };
         assert!(serde_json::to_string(&n).unwrap().contains("\"deleted\""));
+        // `rev` is optional on the wire (older senders).
+        let old: RoomNotification =
+            serde_json::from_str(r#"{"room_id":"abc","kind":"deleted","summary":null}"#).unwrap();
+        assert_eq!(old.rev, 0);
     }
 }

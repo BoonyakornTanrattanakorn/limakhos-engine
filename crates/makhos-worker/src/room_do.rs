@@ -13,7 +13,7 @@
 //!
 //! RefCell discipline: the cache is never borrowed across an `.await`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use serde::{Deserialize, Serialize};
 use worker::wasm_bindgen::JsValue;
@@ -97,6 +97,8 @@ pub struct RoomDO {
     core: RefCell<Option<RoomCore>>,
     /// Cached scheduled alarm: `None` = unknown (ask storage), `Some(x)` = known value.
     alarm: RefCell<Option<Option<u64>>>,
+    /// Last `rev` stamped on a lobby notification (see [`RoomDO::next_rev`]).
+    rev: Cell<u64>,
 }
 
 impl DurableObject for RoomDO {
@@ -112,6 +114,7 @@ impl DurableObject for RoomDO {
             env,
             core: RefCell::new(None),
             alarm: RefCell::new(None),
+            rev: Cell::new(0),
         }
     }
 
@@ -285,6 +288,8 @@ impl RoomDO {
         self.state.storage().sql()
     }
 
+    /// Create the tables. Called **only** from `/init`: every other path must leave a DO that
+    /// was never initialised (or was cleaned up) without any storage.
     fn ensure_schema(&self) -> Result<()> {
         let sql = self.sql();
         sql.exec(
@@ -300,13 +305,27 @@ impl RoomDO {
     }
 
     /// Make sure the in-memory room is loaded (lazy rebuild after a wake). `false` = this DO was
-    /// never initialised (or was cleaned up).
+    /// never initialised (or was cleaned up). Read-only: no DDL, so probing random room ids does
+    /// not write anything.
     fn load(&self) -> Result<bool> {
         if self.core.borrow().is_some() {
             return Ok(true);
         }
-        self.ensure_schema()?;
         let sql = self.sql();
+        #[derive(Deserialize)]
+        struct TableName {
+            #[allow(dead_code)]
+            name: String,
+        }
+        let tables: Vec<TableName> = sql
+            .exec(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+                None,
+            )?
+            .to_array()?;
+        if tables.is_empty() {
+            return Ok(false);
+        }
         let rows: Vec<MetaRow> = sql
             .exec("SELECT json FROM meta WHERE id = 1", None)?
             .to_array()?;
@@ -320,7 +339,7 @@ impl RoomDO {
                 None,
             )?
             .to_array()?;
-        let core = RoomCore::rebuild(meta, &moves).map_err(Error::RustError)?;
+        let core = RoomCore::rebuild(meta, &moves, now_ms()).map_err(Error::RustError)?;
         console_log!("room {}: rebuilt from storage ({} moves)", core.room_id(), moves.len());
         *self.core.borrow_mut() = Some(core);
         Ok(true)
@@ -385,30 +404,66 @@ impl RoomDO {
         }
     }
 
-    /// Everything that follows a state-changing event, in order: D1 archive (game end), storage
+    /// Write the queued move rows and (if changed) the meta row.
+    fn flush(&self) -> Result<()> {
+        if let Some(persist) = self.with_core(|c| c.take_persist()) {
+            self.write_moves(&persist.moves)?;
+            if let Some(meta) = &persist.meta {
+                self.write_meta(meta)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Next lobby-notification revision: strictly increasing within this room (wall clock, bumped
+    /// when two notifications fall in the same millisecond), assigned synchronously with the state
+    /// it describes so the lobby can order notifications that arrive out of order.
+    fn next_rev(&self, now: u64) -> u64 {
+        let r = self.rev.get().saturating_add(1).max(now);
+        self.rev.set(r);
+        r
+    }
+
+    /// Everything that follows a state-changing event, in order: game-end archive, storage
     /// writes, broadcast, alarm bookkeeping, lobby notification.
     async fn settle(&self, now: u64, broadcast: bool, except: Option<&str>) -> Result<()> {
-        // 1. Game end: moves first (cheap, critical), then the D1 archive.
-        if let Some(job) = self.with_core(|c| c.take_finalize_job()).flatten() {
-            if let Some(moves) = self.with_core(|c| c.take_persist_moves()) {
-                self.write_moves(&moves)?;
+        let mut broadcast = broadcast;
+        // 1. Game end (first attempt or a due retry). Everything that makes the end durable is
+        //    written BEFORE awaiting D1: the moves, the meta (finish time, outcome, clocks,
+        //    `archived = false`, the attempt lease) and an alarm to retry, so a DO killed in the
+        //    middle of the await resumes the archive instead of replaying a live game or losing it.
+        if let Some(job) = self.with_core(|c| c.take_finalize_job(now)).flatten() {
+            self.flush()?;
+            let desired = self.with_core(|c| c.next_alarm_ms(now)).flatten();
+            self.sync_alarm(desired).await?;
+            match self.archive(&job, now).await {
+                Ok(rating_changes) => {
+                    // Players learn the new ratings (also after a retry that succeeded later).
+                    broadcast |= rating_changes.is_some();
+                    self.with_core(|c| c.apply_archive_success(rating_changes));
+                }
+                Err(e) => {
+                    let failures = self
+                        .with_core(|c| c.apply_archive_failure(now_ms()))
+                        .unwrap_or(0);
+                    console_error!(
+                        "room {}: archive attempt {failures} failed, will retry: {e}",
+                        job.id
+                    );
+                }
             }
-            let rating_changes = self.archive(&job, now).await;
-            self.with_core(|c| c.apply_archive_result(rating_changes));
         }
 
-        // 2. Persist (meta only if it changed, plus new move rows).
-        let Some((persist, events, summary, desired)) = self.with_core(|c| {
-            let persist = c.take_persist();
-            let events = c.take_events();
-            (persist, events, c.summary(), c.next_alarm_ms(now))
-        }) else {
+        // 2. Persist (meta only if it changed, plus new move rows) and queue the follow-ups.
+        let Some((events, summary, desired)) =
+            self.with_core(|c| (c.take_events(), c.summary(), c.next_alarm_ms(now)))
+        else {
             return Ok(());
         };
-        self.write_moves(&persist.moves)?;
-        if let Some(meta) = &persist.meta {
-            self.write_meta(meta)?;
-        }
+        // The rev is stamped together with the summary, before any further await, so it follows
+        // the order of the states even when settles of this room interleave.
+        let rev = self.next_rev(now);
+        self.flush()?;
 
         // 3. Broadcast.
         if broadcast {
@@ -437,27 +492,26 @@ impl RoomDO {
                 room_id: summary.id.clone(),
                 kind,
                 summary: Some(summary),
+                rev,
             })
             .await;
         }
         Ok(())
     }
 
-    async fn archive(&self, job: &crate::types::NewGameRecord, now: u64) -> Option<RatingChangesDto> {
-        let db = match self.env.d1("DB") {
-            Ok(db) => db,
-            Err(e) => {
-                console_error!("room {}: D1 binding unavailable: {e}", job.id);
-                return None;
-            }
-        };
-        match game_store::archive_game(&db, job, (now / 1000) as i64).await {
-            Ok(rc) => rc,
-            Err(e) => {
-                console_error!("room {}: failed to archive game: {e}", job.id);
-                None
-            }
-        }
+    /// One D1 archive attempt (idempotent, see `game_store::archive_game`).
+    async fn archive(
+        &self,
+        job: &crate::types::NewGameRecord,
+        now: u64,
+    ) -> std::result::Result<Option<RatingChangesDto>, String> {
+        let db = self
+            .env
+            .d1("DB")
+            .map_err(|e| format!("D1 binding unavailable: {e}"))?;
+        game_store::archive_game(&db, job, (now / 1000) as i64)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Schedule `desired`; never touches storage when it already matches. A stale alarm with no
@@ -496,6 +550,7 @@ impl RoomDO {
             return error_response(409, "Room already exists");
         }
         let now = now_ms();
+        self.ensure_schema()?;
         let core = RoomCore::new(init);
         let summary = core.summary();
         *self.core.borrow_mut() = Some(core);
@@ -595,10 +650,20 @@ impl RoomDO {
     /// Cleanup alarm: tell the lobby, close sockets, wipe storage.
     async fn cleanup(&self) -> Result<Response> {
         let room_id = self.with_core(|c| c.room_id().to_string()).unwrap_or_default();
+        if let Some(record) = self.with_core(|c| c.archive_missing().then(|| c.archive_record())).flatten() {
+            // Only reached after ARCHIVE_GIVE_UP_MS of failed retries: keep what is needed to
+            // restore the game by hand rather than leaking storage forever.
+            console_error!(
+                "room {room_id}: giving up archiving the finished game, it is lost from D1: {}",
+                serde_json::to_string(&record).unwrap_or_default()
+            );
+        }
+        let rev = self.next_rev(now_ms());
         self.notify_lobby(RoomNotification {
             room_id,
             kind: RoomEventKind::Deleted,
             summary: None,
+            rev,
         })
         .await;
         for ws in self.state.get_websockets() {

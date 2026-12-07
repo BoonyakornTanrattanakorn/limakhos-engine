@@ -7,9 +7,13 @@
 //! * private rooms are created but never matched;
 //! * `RoomNotification`s (`Started`/`Finished`/`Deleted`/`Updated`) keep the list correct.
 //!
-//! Like `list_rooms` in makhos-server the list holds every room that is not finished (waiting and
-//! active rooms, public **and** private), newest first, so the web client can offer "join" for open
-//! seats and "watch" for running games.
+//! The *listing* (`list_rooms`) shows public rooms that are not finished (waiting and active), newest
+//! first, capped at [`MAX_LISTED_ROOMS`], so the web client can offer "join" for open seats and
+//! "watch" for running games. Private rooms are tracked (so the lobby knows about them) but never
+//! listed: they are reachable by direct link only.
+//!
+//! Notifications from RoomDOs are separate subrequests and can arrive out of order, so each carries
+//! a `rev`; stale ones are ignored and a finished / deleted room is never resurrected.
 //!
 //! Decisions return data ([`CreatePlan`]) for `lobby_do.rs` to execute (call RoomDO `/init`,
 //! `/join-reserved`, persist rows); ids and the clock are injected so tests are deterministic.
@@ -20,6 +24,10 @@ use crate::types::{
     RoomStatus, RoomSummary, SeatInit, TimeControl, UserRecord,
 };
 use makhos_core::Color;
+use std::collections::HashMap;
+
+/// At most this many rooms are returned by [`LobbyState::list_rooms`] (newest first).
+pub const MAX_LISTED_ROOMS: usize = 50;
 
 /// Rooms older than this are dropped from the list even if no `Deleted` notification arrived.
 pub const MAX_ROOM_AGE_SECS: u64 = 48 * 60 * 60;
@@ -55,6 +63,19 @@ pub enum CreatePlan {
 #[derive(Clone, Debug, Default)]
 pub struct LobbyState {
     rooms: Vec<RoomSummary>,
+    /// Last notification `rev` applied per room, plus a tombstone once the room is finished or
+    /// deleted. In memory only: after a LobbyDO eviction the (millisecond-wide) race window for a
+    /// stale notification is simply open again.
+    seen: HashMap<String, Seen>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    rev: u64,
+    /// Finished or deleted: later `Started` / `Updated` notifications are ignored.
+    gone: bool,
+    /// When the tombstone was made (unix seconds), for pruning.
+    ts_secs: u64,
 }
 
 pub fn seat_from_caller(user: Option<&UserRecord>, guest_name: Option<&str>) -> SeatInit {
@@ -125,11 +146,15 @@ impl LobbyState {
     }
 
     pub fn from_rooms(rooms: Vec<RoomSummary>) -> Self {
-        Self { rooms }
+        Self {
+            rooms,
+            seen: HashMap::new(),
+        }
     }
 
+    /// The id is listed, or was finished / deleted recently (so it must not be handed out again).
     pub fn contains(&self, room_id: &str) -> bool {
-        self.rooms.iter().any(|r| r.id == room_id)
+        self.rooms.iter().any(|r| r.id == room_id) || self.seen.get(room_id).is_some_and(|s| s.gone)
     }
 
     pub fn get(&self, room_id: &str) -> Option<&RoomSummary> {
@@ -144,10 +169,16 @@ impl LobbyState {
         self.rooms.is_empty()
     }
 
-    /// Insert or replace the cached summary of a room (finished rooms are removed instead).
+    /// Insert or replace the cached summary of a room (finished rooms are removed instead, and
+    /// rooms known finished / deleted are not re-inserted).
     pub fn upsert(&mut self, summary: RoomSummary) -> Change {
         if summary.status == RoomStatus::Finished {
+            self.mark_gone(&summary.id, 0, summary.created_at);
             return self.remove(&summary.id);
+        }
+        // A room known finished / deleted is never resurrected (late upserts, rollbacks).
+        if self.seen.get(&summary.id).is_some_and(|s| s.gone) {
+            return Change::None;
         }
         match self.rooms.iter_mut().find(|r| r.id == summary.id) {
             Some(slot) => *slot = summary.clone(),
@@ -166,14 +197,53 @@ impl LobbyState {
         }
     }
 
-    /// Apply a RoomDO notification to the open-room list.
-    pub fn apply_notification(&mut self, n: &RoomNotification) -> Change {
-        match n.kind {
-            RoomEventKind::Deleted | RoomEventKind::Finished => self.remove(&n.room_id),
-            RoomEventKind::Started | RoomEventKind::Updated => match &n.summary {
-                Some(s) => self.upsert(s.clone()),
-                None => Change::None,
+    fn mark_gone(&mut self, room_id: &str, rev: u64, fallback_secs: u64) {
+        let prev = self.seen.get(room_id).map(|s| s.rev).unwrap_or(0);
+        let rev = rev.max(prev);
+        let ts_secs = if rev > 0 { rev / 1000 } else { fallback_secs };
+        self.seen.insert(
+            room_id.to_string(),
+            Seen {
+                rev,
+                gone: true,
+                ts_secs,
             },
+        );
+    }
+
+    /// Apply a RoomDO notification to the room list. A notification whose `rev` is not newer than
+    /// the last applied one is ignored (out-of-order delivery), and so is any `Started` /
+    /// `Updated` for a room already known finished or deleted. `rev == 0` is unversioned: applied
+    /// unless the room is known gone.
+    pub fn apply_notification(&mut self, n: &RoomNotification) -> Change {
+        let seen = self.seen.get(&n.room_id).copied();
+        if n.rev > 0 && seen.is_some_and(|s| n.rev <= s.rev) {
+            return Change::None;
+        }
+        match n.kind {
+            RoomEventKind::Deleted | RoomEventKind::Finished => {
+                self.mark_gone(&n.room_id, n.rev, 0);
+                self.remove(&n.room_id)
+            }
+            RoomEventKind::Started | RoomEventKind::Updated => {
+                if seen.is_some_and(|s| s.gone) {
+                    return Change::None;
+                }
+                let Some(summary) = &n.summary else {
+                    return Change::None;
+                };
+                if n.rev > 0 {
+                    self.seen.insert(
+                        n.room_id.clone(),
+                        Seen {
+                            rev: n.rev,
+                            gone: false,
+                            ts_secs: 0,
+                        },
+                    );
+                }
+                self.upsert(summary.clone())
+            }
         }
     }
 
@@ -205,18 +275,29 @@ impl LobbyState {
             }
             !stale
         });
+        // Forget revs of rooms that are no longer listed and tombstones past the room age limit.
+        let rooms = &self.rooms;
+        self.seen.retain(|id, s| {
+            if s.gone {
+                s.ts_secs.saturating_add(MAX_ROOM_AGE_SECS) >= now_secs
+            } else {
+                rooms.iter().any(|r| &r.id == id)
+            }
+        });
         gone
     }
 
-    /// `Hub::list_rooms`: every non-finished room, newest first.
+    /// The public room list: non-finished **public** rooms (waiting to be joined, active to be
+    /// watched), newest first, at most [`MAX_LISTED_ROOMS`]. Private rooms are never listed.
     pub fn list_rooms(&self) -> Vec<RoomSummary> {
         let mut out: Vec<RoomSummary> = self
             .rooms
             .iter()
-            .filter(|r| r.status != RoomStatus::Finished)
+            .filter(|r| !r.private && r.status != RoomStatus::Finished)
             .cloned()
             .collect();
         out.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| a.id.cmp(&b.id)));
+        out.truncate(MAX_LISTED_ROOMS);
         out
     }
 
@@ -557,6 +638,7 @@ mod tests {
             room_id: "r1".into(),
             kind: RoomEventKind::Started,
             summary: Some(summary.clone()),
+            rev: 0,
         });
         assert!(matches!(ch, Change::Upsert(_)));
         assert_eq!(lobby.list_rooms()[0].status, RoomStatus::Active);
@@ -569,6 +651,7 @@ mod tests {
             room_id: "r1".into(),
             kind: RoomEventKind::Updated,
             summary: Some(summary.clone()),
+            rev: 0,
         });
         assert_eq!(lobby.get("r1").unwrap().moves_count, 9);
 
@@ -577,6 +660,7 @@ mod tests {
             room_id: "r1".into(),
             kind: RoomEventKind::Finished,
             summary: None,
+            rev: 0,
         });
         assert!(matches!(ch, Change::Remove(ref id) if id == "r1"));
         assert!(lobby.list_rooms().is_empty());
@@ -586,6 +670,7 @@ mod tests {
             room_id: "zzz".into(),
             kind: RoomEventKind::Deleted,
             summary: None,
+            rev: 0,
         });
         assert!(matches!(ch, Change::None));
     }
@@ -601,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn list_is_newest_first_and_includes_private_and_active() {
+    fn list_is_newest_first_excludes_private_and_includes_active_public() {
         let mut lobby = LobbyState::new();
         for (id, at, private, status) in [
             ("a", 100u64, false, RoomStatus::Waiting),
@@ -624,7 +709,118 @@ mod tests {
             });
         }
         let ids: Vec<_> = lobby.list_rooms().into_iter().map(|r| r.id).collect();
-        assert_eq!(ids, vec!["b", "c", "a"]);
+        assert_eq!(ids, vec!["c", "a"], "private room b is not listed; the active public one is");
+        // ...but it is still tracked (a direct join still works) and never matchmade into.
+        assert!(lobby.contains("b"));
+    }
+
+    fn public_room(id: &str, created_at: u64, status: RoomStatus) -> RoomSummary {
+        RoomSummary {
+            id: id.into(),
+            time_control: "5+3".into(),
+            initial_ms: 300_000,
+            increment_ms: 3_000,
+            rated: false,
+            private: false,
+            status,
+            light: None,
+            dark: None,
+            spectators: 0,
+            moves_count: 0,
+            created_at,
+        }
+    }
+
+    #[test]
+    fn list_is_capped_to_the_newest_rooms() {
+        let mut lobby = LobbyState::new();
+        for i in 0..(MAX_LISTED_ROOMS as u64 + 25) {
+            lobby.upsert(public_room(&format!("r{i:03}"), 1_000 + i, RoomStatus::Waiting));
+        }
+        let list = lobby.list_rooms();
+        assert_eq!(list.len(), MAX_LISTED_ROOMS);
+        assert_eq!(list[0].id, format!("r{:03}", MAX_LISTED_ROOMS + 24), "newest first");
+        assert_eq!(list.last().unwrap().id, "r025", "the 25 oldest are cut");
+        // Everything is still known to the lobby (matchmaking sees all of it).
+        assert_eq!(lobby.len(), MAX_LISTED_ROOMS + 25);
+    }
+
+    fn note(id: &str, kind: RoomEventKind, rev: u64, room: Option<&RoomSummary>) -> RoomNotification {
+        RoomNotification {
+            room_id: id.into(),
+            kind,
+            summary: room.cloned(),
+            rev,
+        }
+    }
+
+    #[test]
+    fn a_late_started_or_updated_never_resurrects_a_finished_room() {
+        let mut lobby = LobbyState::new();
+        let waiting = public_room("r1", NOW / 1000, RoomStatus::Waiting);
+        let mut active = waiting.clone();
+        active.status = RoomStatus::Active;
+        lobby.upsert(waiting.clone());
+        // Arrival order: Finished(30) first, then the older Started(20) and Updated(10).
+        assert!(matches!(
+            lobby.apply_notification(&note("r1", RoomEventKind::Finished, 30, None)),
+            Change::Remove(_)
+        ));
+        assert!(matches!(
+            lobby.apply_notification(&note("r1", RoomEventKind::Started, 20, Some(&active))),
+            Change::None
+        ));
+        assert!(matches!(
+            lobby.apply_notification(&note("r1", RoomEventKind::Updated, 10, Some(&waiting))),
+            Change::None
+        ));
+        assert!(lobby.list_rooms().is_empty() && lobby.is_empty());
+        // Even an unversioned (rev 0) or newer-rev Started cannot revive a finished room.
+        assert!(matches!(
+            lobby.apply_notification(&note("r1", RoomEventKind::Started, 0, Some(&active))),
+            Change::None
+        ));
+        assert!(matches!(
+            lobby.apply_notification(&note("r1", RoomEventKind::Updated, 99, Some(&active))),
+            Change::None
+        ));
+        assert!(lobby.is_empty());
+        // Direct upserts (rollback, join response) do not revive it either; the id is reserved.
+        assert!(matches!(lobby.upsert(active.clone()), Change::None));
+        assert!(lobby.contains("r1") && lobby.is_empty());
+        // Same for Deleted.
+        lobby.upsert(public_room("r2", NOW / 1000, RoomStatus::Waiting));
+        lobby.apply_notification(&note("r2", RoomEventKind::Deleted, 5, None));
+        assert!(matches!(
+            lobby.apply_notification(&note("r2", RoomEventKind::Updated, 4, Some(&waiting))),
+            Change::None
+        ));
+        assert!(lobby.is_empty());
+        // Tombstones expire with the room age limit.
+        lobby.prune_stale(NOW / 1000 + MAX_ROOM_AGE_SECS + 100);
+        assert!(!lobby.contains("r1") && !lobby.contains("r2"));
+    }
+
+    #[test]
+    fn stale_updates_of_a_live_room_are_ignored() {
+        let mut lobby = LobbyState::new();
+        let mut v1 = public_room("r1", NOW / 1000, RoomStatus::Waiting);
+        v1.moves_count = 1;
+        let mut v2 = v1.clone();
+        v2.moves_count = 2;
+        lobby.apply_notification(&note("r1", RoomEventKind::Updated, 20, Some(&v2)));
+        assert!(matches!(
+            lobby.apply_notification(&note("r1", RoomEventKind::Updated, 10, Some(&v1))),
+            Change::None
+        ));
+        assert!(matches!(
+            lobby.apply_notification(&note("r1", RoomEventKind::Updated, 20, Some(&v1))),
+            Change::None
+        ));
+        assert_eq!(lobby.get("r1").unwrap().moves_count, 2);
+        // Unversioned notifications keep the old behaviour.
+        lobby.apply_notification(&note("r1", RoomEventKind::Updated, 0, Some(&v1)));
+        assert_eq!(lobby.get("r1").unwrap().moves_count, 1);
     }
 
     #[test]

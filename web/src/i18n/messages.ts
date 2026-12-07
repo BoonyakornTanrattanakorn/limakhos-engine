@@ -70,6 +70,7 @@ export interface Messages {
   signInLoadError: string;
   signInFailed: string;
   signInNetworkError: string;
+  sessionExpired: string;
   chooseUsername: string;
   chooseUsernameHint: string;
   usernameInvalid: string;
@@ -386,6 +387,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     signInLoadError: "Could not load Google sign-in. Check your connection and try again.",
     signInFailed: "Sign-in failed",
     signInNetworkError: "Could not reach the server to sign in.",
+    sessionExpired: "Your session has expired. Please sign in again.",
     chooseUsername: "Choose a username",
     chooseUsernameHint: "This public name appears on the leaderboard: 3-24 letters, digits, _ or -.",
     usernameInvalid: "Use 3-24 characters: letters, digits, _ or -.",
@@ -722,6 +724,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     signInLoadError: "โหลดการเข้าสู่ระบบด้วย Google ไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง",
     signInFailed: "เข้าสู่ระบบไม่สำเร็จ",
     signInNetworkError: "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อเข้าสู่ระบบได้",
+    sessionExpired: "เซสชันหมดอายุแล้ว กรุณาเข้าสู่ระบบอีกครั้ง",
     chooseUsername: "เลือกชื่อผู้ใช้",
     chooseUsernameHint: "ชื่อนี้จะแสดงต่อสาธารณะในอันดับผู้เล่น: 3-24 ตัวอักษร ใช้ตัวอักษรอังกฤษ ตัวเลข _ หรือ -",
     usernameInvalid: "ใช้ 3-24 ตัวอักษร: ตัวอักษรอังกฤษ ตัวเลข _ หรือ -",

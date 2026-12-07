@@ -31,6 +31,16 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Random bytes in a room id (8 lowercase hex characters); `LobbyDO` generates them.
+pub const ROOM_ID_BYTES: usize = 4;
+
+/// Room ids are exactly what `LobbyDO` generates: `ROOM_ID_BYTES` random bytes as lowercase hex.
+/// Anything else cannot exist, so the Worker rejects it before it reaches (and instantiates) a
+/// Durable Object.
+pub fn is_valid_room_id(id: &str) -> bool {
+    id.len() == ROOM_ID_BYTES * 2 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// Build a session token from 32 bytes of entropy (the caller supplies them; see
 /// [`generate_session_token`]). Pure so it can be unit tested.
 pub fn session_token_from_bytes(bytes: &[u8; 32]) -> String {
@@ -83,6 +93,18 @@ mod tests {
         assert_ne!(t1, t2);
         assert!(t1.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(session_token_from_bytes(&[0xab; 32]), "ab".repeat(32));
+    }
+
+    #[test]
+    fn room_ids_are_exactly_eight_lowercase_hex_chars() {
+        assert!(is_valid_room_id(&hex_encode(&[0xde, 0xad, 0xbe, 0xef])));
+        assert!(is_valid_room_id("00000000"));
+        for bad in [
+            "", "abc", "deadbee", "deadbeef0", "DEADBEEF", "deadbeeg", "dead-eef", "dead beef", "dead%20ef",
+            "../../ab", "héllo123", "abcd123\0",
+        ] {
+            assert!(!is_valid_room_id(bad), "{bad:?}");
+        }
     }
 
     #[test]

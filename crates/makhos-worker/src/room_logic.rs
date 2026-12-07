@@ -35,6 +35,15 @@ pub const WAITING_RETENTION_MS: u64 = 30 * 60 * 1000;
 /// A started, unfinished room nobody is connected to is wiped this long after its last activity
 /// (timed games are flagged long before that; this catches abandoned untimed games).
 pub const ABANDONED_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
+/// First retry delay after a failed D1 archive; doubles per failure up to [`ARCHIVE_RETRY_MAX_MS`].
+pub const ARCHIVE_RETRY_MIN_MS: u64 = 30 * 1000;
+pub const ARCHIVE_RETRY_MAX_MS: u64 = 10 * 60 * 1000;
+/// While an archive attempt is running the room stores "retry no earlier than now + lease", so a
+/// DO that is killed mid-await retries after the lease instead of never.
+pub const ARCHIVE_ATTEMPT_LEASE_MS: u64 = 60 * 1000;
+/// A finished game whose archive keeps failing is wiped (and an error is logged) this long after
+/// it finished, so storage cannot leak forever.
+pub const ARCHIVE_GIVE_UP_MS: u64 = 24 * 60 * 60 * 1000;
 
 fn color_idx(c: Color) -> usize {
     match c {
@@ -180,9 +189,17 @@ pub struct RoomMeta {
     pub finished_at_ms: Option<u64>,
     /// Clocks frozen at the end of the game.
     pub final_clocks_ms: Option<[u64; 2]>,
-    /// True once the D1 archive write was attempted.
+    /// True once the D1 archive write **succeeded** (a failed attempt leaves it false so the
+    /// archive is retried; the room is not wiped before that).
     pub archived: bool,
     pub rating_changes: Option<RatingChangesDto>,
+    /// Failed archive attempts so far (drives the retry back-off).
+    #[serde(default)]
+    pub archive_failures: u32,
+    /// Do not start another archive attempt before this epoch ms (back-off after a failure, or
+    /// the lease of the attempt that is running). `None` before the first attempt.
+    #[serde(default)]
+    pub archive_retry_at_ms: Option<u64>,
 }
 
 /// One row of the `moves` table. Also carries the clock state right after the move.
@@ -264,10 +281,14 @@ impl RoomCore {
         let init_created_ms = init.created_at.saturating_mul(1000);
         let (mut light, mut dark) = (None, None);
         if let Some((color, seat)) = &init.creator {
+            // A guest never holds a seat of a rated room (the lobby does not create such rooms).
+            let guest_in_rated = init.rated && seat.user.is_none();
             let rec = SeatRecord::from_init(seat);
-            match color {
-                Color::Light => light = Some(rec),
-                Color::Dark => dark = Some(rec),
+            if !guest_in_rated {
+                match color {
+                    Color::Light => light = Some(rec),
+                    Color::Dark => dark = Some(rec),
+                }
             }
         }
         let meta = RoomMeta {
@@ -285,6 +306,8 @@ impl RoomCore {
             final_clocks_ms: None,
             archived: false,
             rating_changes: None,
+            archive_failures: 0,
+            archive_retry_at_ms: None,
         };
         Self {
             meta,
@@ -302,7 +325,11 @@ impl RoomCore {
     }
 
     /// Rebuild the in-memory room from storage by replaying `moves` (ordered by ply).
-    pub fn rebuild(meta: RoomMeta, moves: &[MoveRecord]) -> Result<Self, String> {
+    ///
+    /// If the replayed game is over but the meta never recorded the end (the DO died between the
+    /// last move row and the meta write), the end is recorded now (`finished_at_ms = now_ms`) and
+    /// queued for archiving, a lobby `Finished` event and, later, cleanup.
+    pub fn rebuild(mut meta: RoomMeta, moves: &[MoveRecord], now_ms: u64) -> Result<Self, String> {
         let tc = meta.time_control;
         let mut game = GameState::new();
         for (i, rec) in moves.iter().enumerate() {
@@ -330,7 +357,16 @@ impl RoomCore {
             ([tc.initial_ms(), tc.initial_ms()], active)
         };
 
-        // A finished game whose D1 archive never completed is retried on the next wake.
+        let mut meta_dirty = false;
+        let mut events = Vec::new();
+        if game.outcome.is_over() && meta.finished_at_ms.is_none() {
+            meta.finished_at_ms = Some(now_ms);
+            meta.final_clocks_ms = Some(clocks_ms);
+            meta.forced_outcome = Some(game.outcome);
+            meta_dirty = true;
+            events.push(RoomEventKind::Finished);
+        }
+        // A finished game whose D1 archive never completed is retried (after its back-off).
         let finalize_pending = meta.finished_at_ms.is_some() && !meta.archived;
         let last_activity_ms = moves
             .last()
@@ -345,10 +381,10 @@ impl RoomCore {
             clocks_ms,
             active_started_ms,
             conns: Connections::default(),
-            meta_dirty: false,
+            meta_dirty,
             pending_moves: Vec::new(),
             finalize_pending,
-            events: Vec::new(),
+            events,
             last_activity_ms,
         })
     }
@@ -427,24 +463,41 @@ impl RoomCore {
         }
     }
 
-    /// Drain only the new move rows (meta stays queued). Used to persist the moves before awaiting
-    /// the D1 archive at game end.
-    pub fn take_persist_moves(&mut self) -> Vec<MoveRecord> {
-        std::mem::take(&mut self.pending_moves)
-    }
-
     /// Lobby-relevant transitions (`Started`, `Finished`, `Updated` for seat changes).
     pub fn take_events(&mut self) -> Vec<RoomEventKind> {
         std::mem::take(&mut self.events)
     }
 
-    /// Game-end archive work; returned exactly once per finished game.
-    pub fn take_finalize_job(&mut self) -> Option<NewGameRecord> {
+    /// Game-end archive work. Returns the job when an attempt is due and none is running: the
+    /// first time after the game ends, then again after each failure once its back-off elapsed.
+    /// Taking the job stores a lease in the meta (`archive_retry_at_ms`, persisted by the glue
+    /// **before** it awaits D1), so a DO killed mid-attempt retries after the lease. Report the
+    /// result with [`apply_archive_success`] / [`apply_archive_failure`].
+    pub fn take_finalize_job(&mut self, now_ms: u64) -> Option<NewGameRecord> {
         if !self.finalize_pending {
             return None;
         }
+        let done = self.meta.finished_at_ms?;
+        if now_ms >= done.saturating_add(ARCHIVE_GIVE_UP_MS) {
+            return None; // given up: the cleanup alarm wipes the room
+        }
+        if self.meta.archive_retry_at_ms.is_some_and(|t| now_ms < t) {
+            return None;
+        }
         self.finalize_pending = false;
+        self.meta.archive_retry_at_ms = Some(now_ms.saturating_add(ARCHIVE_ATTEMPT_LEASE_MS));
+        self.meta_dirty = true;
         Some(self.game_record())
+    }
+
+    /// True for a finished game whose archive never succeeded.
+    pub fn archive_missing(&self) -> bool {
+        self.meta.finished_at_ms.is_some() && !self.meta.archived
+    }
+
+    /// The record that would be archived (for the error log when the archive is given up on).
+    pub fn archive_record(&self) -> NewGameRecord {
+        self.game_record()
     }
 
     fn game_record(&self) -> NewGameRecord {
@@ -492,10 +545,9 @@ impl RoomCore {
         }
     }
 
-    /// Record the outcome of the D1 archive write: rating changes (rated 2-user games) and the
-    /// seats' new ratings. Always call it once per [`take_finalize_job`], even on D1 failure
-    /// (`None`), so the `archived` flag is set.
-    pub fn apply_archive_result(&mut self, rating_changes: Option<RatingChangesDto>) {
+    /// The D1 archive succeeded (or was already there): record the rating changes (rated
+    /// 2-user games) and the seats' new ratings, and mark the game archived.
+    pub fn apply_archive_success(&mut self, rating_changes: Option<RatingChangesDto>) {
         if let Some(rc) = &rating_changes {
             if let Some(s) = &mut self.meta.light {
                 s.rating = Some(rc.light_after);
@@ -506,7 +558,22 @@ impl RoomCore {
         }
         self.meta.rating_changes = rating_changes;
         self.meta.archived = true;
+        self.meta.archive_failures = 0;
+        self.meta.archive_retry_at_ms = None;
+        self.finalize_pending = false;
         self.meta_dirty = true;
+    }
+
+    /// The D1 archive failed: stay unarchived and retry after an exponential back-off (30 s
+    /// doubling up to 10 min). Returns the failure count.
+    pub fn apply_archive_failure(&mut self, now_ms: u64) -> u32 {
+        self.meta.archive_failures = self.meta.archive_failures.saturating_add(1);
+        let shift = (self.meta.archive_failures - 1).min(16);
+        let delay = (ARCHIVE_RETRY_MIN_MS << shift).min(ARCHIVE_RETRY_MAX_MS);
+        self.meta.archive_retry_at_ms = Some(now_ms.saturating_add(delay));
+        self.finalize_pending = true;
+        self.meta_dirty = true;
+        self.meta.archive_failures
     }
 
     // ---- seats ----------------------------------------------------------------------------
@@ -518,6 +585,9 @@ impl RoomCore {
         }
         if self.seat(req.color).is_some() {
             return Err("Seat is already taken".to_string());
+        }
+        if self.meta.rated && req.seat.user.is_none() {
+            return Err("Guests cannot play rated games".to_string());
         }
         *self.seat_mut(req.color) = Some(SeatRecord::from_init(&req.seat));
         self.meta_dirty = true;
@@ -569,6 +639,7 @@ impl RoomCore {
             }
         } else {
             // Guest: claim a reserved / disconnected guest seat with the same name first.
+            // Rated rooms never seat a guest: they can only watch.
             let claim = [Color::Light, Color::Dark].into_iter().find(|&c| {
                 self.seat(c)
                     .as_ref()
@@ -576,7 +647,9 @@ impl RoomCore {
                     .unwrap_or(false)
                     && self.conns.player(c) == 0
             });
-            if let Some(c) = claim {
+            if self.meta.rated {
+                ParticipantRole::Spectator
+            } else if let Some(c) = claim {
                 ParticipantRole::Player(c)
             } else if let Some(c) = self.pick_open_color() {
                 *self.seat_mut(c) = Some(SeatRecord {
@@ -692,7 +765,18 @@ impl RoomCore {
     /// * started game with no socket at all: `last activity + 24 h` (abandoned-room cleanup).
     pub fn next_alarm_ms(&self, now_ms: u64) -> Option<u64> {
         if let Some(done) = self.meta.finished_at_ms {
-            return Some(done.saturating_add(FINISHED_RETENTION_MS));
+            if self.meta.archived {
+                return Some(done.saturating_add(FINISHED_RETENTION_MS));
+            }
+            // Not archived yet: the archive retry (or its lease expiring), at the latest the
+            // give-up cleanup. A retry time in the past means an attempt is running right now.
+            let give_up = done.saturating_add(ARCHIVE_GIVE_UP_MS);
+            let retry = match self.meta.archive_retry_at_ms {
+                Some(t) if t > now_ms => t,
+                Some(_) => now_ms.saturating_add(ARCHIVE_RETRY_MIN_MS),
+                None => done.saturating_add(ARCHIVE_RETRY_MIN_MS).max(now_ms),
+            };
+            return Some(retry.min(give_up));
         }
         if self.game.outcome.is_over() {
             return None;
@@ -725,7 +809,13 @@ impl RoomCore {
     /// True when the room should wipe its storage now.
     pub fn cleanup_due(&self, now_ms: u64) -> bool {
         if let Some(done) = self.meta.finished_at_ms {
-            return now_ms >= done.saturating_add(FINISHED_RETENTION_MS);
+            // Never wipe a game that was not archived (it would be lost), until we give up.
+            let keep = if self.meta.archived {
+                FINISHED_RETENTION_MS
+            } else {
+                ARCHIVE_GIVE_UP_MS
+            };
+            return now_ms >= done.saturating_add(keep);
         }
         if !self.meta.game_started {
             let d = self
@@ -927,7 +1017,7 @@ mod tests {
         RoomInit {
             room_id: "abcd1234".into(),
             time_control: tc,
-            rated: true,
+            rated: false,
             private: true,
             created_at: T0 / 1000,
             creator,
@@ -1139,10 +1229,10 @@ mod tests {
         );
         // Second call is a no-op.
         assert!(!room.check_timeout(T0 + 200_000));
-        let job = room.take_finalize_job().unwrap();
+        let job = room.take_finalize_job(T0 + 180_000).unwrap();
         assert_eq!(job.result, "0-1");
         assert_eq!(job.reason, "timeout");
-        assert!(room.take_finalize_job().is_none());
+        assert!(room.take_finalize_job(T0 + 180_000).is_none());
     }
 
     #[test]
@@ -1187,7 +1277,7 @@ mod tests {
         // Clocks are frozen after the end.
         assert_eq!(room.snapshot(T0 + 999_999).clocks_ms.light, snap.clocks_ms.light);
         assert_eq!(room.take_events(), vec![RoomEventKind::Finished]);
-        let job = room.take_finalize_job().unwrap();
+        let job = room.take_finalize_job(T0 + 3_000).unwrap();
         assert_eq!(job.result, "1-0");
         assert_eq!(job.reason, "resignation");
         assert_eq!(job.moves_count, 2);
@@ -1220,7 +1310,7 @@ mod tests {
         let (a, _) = room.join(Some(&alice), None, None, T0);
         room.join(Some(&bob), None, None, T0);
         room.handle_resign(a, T0 + 10);
-        let job = room.take_finalize_job().unwrap();
+        let job = room.take_finalize_job(T0 + 10).unwrap();
         assert_eq!(job.light_user_id, Some(1));
         assert_eq!(job.result, "0-1");
         let rc = RatingChangesDto {
@@ -1229,7 +1319,7 @@ mod tests {
             dark_before: 1500.0,
             dark_after: 1600.0,
         };
-        room.apply_archive_result(Some(rc.clone()));
+        room.apply_archive_success(Some(rc.clone()));
         let snap = room.snapshot(T0 + 20);
         assert_eq!(snap.rating_changes, Some(rc));
         assert_eq!(snap.light.unwrap().rating, Some(1400.0));
@@ -1288,7 +1378,7 @@ mod tests {
         let snap_before = room.snapshot(T0 + 12_000);
 
         // Wake after eviction.
-        let mut woke = RoomCore::rebuild(meta.clone(), &moves).unwrap();
+        let mut woke = RoomCore::rebuild(meta.clone(), &moves, T0 + 20_000).unwrap();
         woke.set_connections(room.connections());
         let snap_after = woke.snapshot(T0 + 12_000);
         assert_eq!(
@@ -1302,7 +1392,7 @@ mod tests {
         // Finished meta: outcome and frozen clocks survive.
         room.handle_resign(dark, T0 + 15_000);
         meta = room.take_persist().meta.unwrap();
-        let fin = RoomCore::rebuild(meta, &moves).unwrap();
+        let fin = RoomCore::rebuild(meta, &moves, T0 + 20_000).unwrap();
         assert!(fin.is_finished());
         assert_eq!(
             fin.snapshot(T0 + 99_000).clocks_ms.light,
@@ -1311,14 +1401,14 @@ mod tests {
         assert_eq!(fin.meta().finished_at_ms, Some(T0 + 15_000));
         // Not archived yet -> the job is re-armed.
         let mut fin = fin;
-        assert!(fin.take_finalize_job().is_some());
+        assert!(fin.take_finalize_job(T0 + 20_000).is_some());
     }
 
     #[test]
     fn rebuild_with_no_moves_uses_started_at_for_the_clock() {
         let (mut room, _l, _d) = started_room(TimeControl::Blitz3_2);
         let meta = room.take_persist().meta.unwrap();
-        let mut woke = RoomCore::rebuild(meta, &[]).unwrap();
+        let mut woke = RoomCore::rebuild(meta, &[], T0).unwrap();
         assert_eq!(woke.snapshot(T0 + 10_000).clocks_ms.light, 170_000);
         assert!(woke.check_timeout(T0 + 180_000));
     }
@@ -1330,10 +1420,10 @@ mod tests {
         room.handle_move(light, "6-10", T0 + 1);
         let mut moves = room.take_persist().moves;
         moves[0].notation = "1-5".into();
-        assert!(RoomCore::rebuild(meta.clone(), &moves).is_err());
+        assert!(RoomCore::rebuild(meta.clone(), &moves, T0).is_err());
         moves[0].notation = "6-10".into();
         moves[0].ply = 2;
-        assert!(RoomCore::rebuild(meta, &moves).is_err());
+        assert!(RoomCore::rebuild(meta, &moves, T0).is_err());
     }
 
     #[test]
@@ -1365,7 +1455,7 @@ mod tests {
         }
         assert!(saw_capture);
         let meta = RoomCore::new(init(TimeControl::Unlimited, None)).meta().clone();
-        let core = RoomCore::rebuild(meta, &list).unwrap();
+        let core = RoomCore::rebuild(meta, &list, T0).unwrap();
         assert_eq!(core.game().position.hash, game.position.hash);
         assert_eq!(core.game().notations, game.notations);
         assert_eq!(core.game().outcome, game.outcome);
@@ -1395,7 +1485,7 @@ mod tests {
         }
         let meta = RoomCore::new(init(TimeControl::Unlimited, None)).meta().clone();
         let t = std::time::Instant::now();
-        let core = RoomCore::rebuild(meta, &list).unwrap();
+        let core = RoomCore::rebuild(meta, &list, T0).unwrap();
         let replay = t.elapsed();
         let t = std::time::Instant::now();
         let snap = core.snapshot(T0);
@@ -1574,9 +1664,221 @@ mod tests {
         assert_eq!(deadline, T0 + 180_000);
         assert!(!room.check_timeout(deadline - 1));
         assert!(room.check_timeout(deadline));
+        // Until the archive succeeded the alarm is the archive safety net, not the 1 h cleanup.
+        assert_eq!(room.next_alarm_ms(deadline), Some(deadline + ARCHIVE_RETRY_MIN_MS));
+        assert!(room.take_finalize_job(deadline).is_some());
+        room.apply_archive_success(None);
         assert_eq!(room.next_alarm_ms(deadline), Some(deadline + FINISHED_RETENTION_MS));
         assert!(!room.cleanup_due(deadline + FINISHED_RETENTION_MS - 1));
         assert!(room.cleanup_due(deadline + FINISHED_RETENTION_MS));
+    }
+
+    // ---- game-end durability ----------------------------------------------------------------
+
+    /// A finished (resigned) room with its end already written to storage and the archive job taken.
+    fn resigned_room() -> (RoomCore, NewGameRecord) {
+        let (mut room, light, _d) = started_room(TimeControl::Rapid5_3);
+        room.handle_move(light, "6-10", T0 + 1_000);
+        room.handle_resign(light, T0 + 2_000);
+        let job = room.take_finalize_job(T0 + 2_000).expect("job at game end");
+        (room, job)
+    }
+
+    #[test]
+    fn failed_archive_is_not_marked_archived_and_schedules_a_retry_without_cleanup() {
+        let (mut room, job) = resigned_room();
+        assert_eq!(job.result, "0-1");
+        // The finish is in the meta handed to the glue *before* D1 is awaited.
+        let meta = room.take_persist().meta.expect("meta persisted before the D1 await");
+        assert_eq!(meta.finished_at_ms, Some(T0 + 2_000));
+        assert!(meta.forced_outcome.is_some());
+        assert!(!meta.archived);
+        assert_eq!(meta.archive_retry_at_ms, Some(T0 + 2_000 + ARCHIVE_ATTEMPT_LEASE_MS));
+        // While the attempt runs: no second job, an alarm at the lease, no cleanup.
+        assert!(room.take_finalize_job(T0 + 2_001).is_none());
+        assert_eq!(room.next_alarm_ms(T0 + 2_001), Some(T0 + 2_000 + ARCHIVE_ATTEMPT_LEASE_MS));
+        assert!(!room.cleanup_due(T0 + 2_001));
+
+        // D1 fails: still unarchived, retry in 30 s, nothing wiped (not even after the 1 h retention).
+        let fail_at = T0 + 3_000;
+        assert_eq!(room.apply_archive_failure(fail_at), 1);
+        assert!(!room.meta().archived && room.meta().rating_changes.is_none());
+        assert!(room.archive_missing());
+        let p = room.take_persist();
+        assert_eq!(p.meta.unwrap().archive_retry_at_ms, Some(fail_at + ARCHIVE_RETRY_MIN_MS));
+        assert_eq!(room.next_alarm_ms(fail_at), Some(fail_at + ARCHIVE_RETRY_MIN_MS));
+        assert!(!room.cleanup_due(T0 + 2_000 + FINISHED_RETENTION_MS + 1));
+        assert!(!room.cleanup_due(T0 + 2_000 + ARCHIVE_GIVE_UP_MS - 1));
+        // Not due before the back-off elapsed, due right after.
+        assert!(room.take_finalize_job(fail_at + ARCHIVE_RETRY_MIN_MS - 1).is_none());
+        let retry = room.take_finalize_job(fail_at + ARCHIVE_RETRY_MIN_MS).expect("retry job");
+        assert_eq!(retry.id, job.id);
+
+        // Success finally: archived, normal 1 h cleanup applies from the finish time.
+        room.apply_archive_success(None);
+        assert!(room.meta().archived && room.meta().archive_retry_at_ms.is_none());
+        assert_eq!(room.next_alarm_ms(T0 + 4_000), Some(T0 + 2_000 + FINISHED_RETENTION_MS));
+        assert!(room.cleanup_due(T0 + 2_000 + FINISHED_RETENTION_MS));
+        assert!(room.take_finalize_job(T0 + 99_000_000).is_none());
+    }
+
+    #[test]
+    fn archive_retry_backs_off_exponentially_and_gives_up_after_a_day() {
+        let (mut room, _job) = resigned_room();
+        let mut now = T0 + 3_000;
+        let mut delays = Vec::new();
+        for _ in 0..7 {
+            room.apply_archive_failure(now);
+            let at = room.meta().archive_retry_at_ms.unwrap();
+            delays.push(at - now);
+            now = at;
+            assert!(room.take_finalize_job(now).is_some());
+        }
+        assert_eq!(
+            delays,
+            vec![30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000],
+            "doubling, capped at 10 min"
+        );
+        // Past the give-up point there is no further attempt and the room may be wiped.
+        room.apply_archive_failure(now);
+        let give_up = T0 + 2_000 + ARCHIVE_GIVE_UP_MS;
+        assert!(room.take_finalize_job(give_up).is_none());
+        assert!(!room.cleanup_due(give_up - 1));
+        assert!(room.cleanup_due(give_up));
+        assert!(room.next_alarm_ms(give_up - 1_000).unwrap() <= give_up);
+    }
+
+    #[test]
+    fn rebuild_after_a_crash_between_move_row_and_meta_write_records_the_end() {
+        // Play a deterministic game to its natural end (no resign/flag), then hand `rebuild` a
+        // meta that never recorded it: the DO died between the last move row and the meta write.
+        let mut game = GameState::new();
+        let mut list = Vec::new();
+        for _ in 0..600 {
+            if game.outcome.is_over() {
+                break;
+            }
+            let legal = game.legal_moves();
+            let idx = list.len() * 7 % legal.len();
+            let mv = legal[idx].clone();
+            list.push(MoveRecord {
+                ply: list.len() as u32 + 1,
+                notation: mv.long_notation(),
+                light_ms: 111,
+                dark_ms: 222,
+                at_ms: T0 + list.len() as u64,
+            });
+            game.play_move(&mv).unwrap();
+        }
+        assert!(game.outcome.is_over(), "the scripted game must end naturally");
+        let mut meta = RoomCore::new(init(TimeControl::Rapid5_3, None)).meta().clone();
+        meta.game_started = true;
+        meta.started_at_ms = Some(T0);
+        let now = T0 + 5_000_000;
+        let mut room = RoomCore::rebuild(meta, &list, now).unwrap();
+        assert!(room.is_finished());
+        assert_eq!(room.meta().finished_at_ms, Some(now));
+        assert_eq!(room.meta().final_clocks_ms, Some([111, 222]));
+        assert!(room.meta().forced_outcome.is_some());
+        assert_eq!(room.take_events(), vec![RoomEventKind::Finished]);
+        assert!(room.take_persist().meta.is_some(), "the recorded end is persisted");
+        assert_eq!(room.next_alarm_ms(now), Some(now + ARCHIVE_RETRY_MIN_MS));
+        let job = room.take_finalize_job(now).expect("archived later");
+        assert_eq!(job.moves_count, list.len() as i64);
+        room.apply_archive_success(None);
+        assert_eq!(room.next_alarm_ms(now), Some(now + FINISHED_RETENTION_MS));
+    }
+
+    #[test]
+    fn rebuild_of_an_unarchived_finished_room_rearms_the_job_and_keeps_the_back_off() {
+        let (mut room, _job) = resigned_room();
+        room.apply_archive_failure(T0 + 3_000);
+        let meta = room.take_persist().meta.unwrap();
+        let moves = vec![MoveRecord {
+            ply: 1,
+            notation: "6-10".into(),
+            light_ms: 0,
+            dark_ms: 0,
+            at_ms: T0 + 1_000,
+        }];
+        let mut woke = RoomCore::rebuild(meta, &moves, T0 + 4_000).unwrap();
+        assert!(woke.is_finished() && woke.take_events().is_empty(), "no second Finished event");
+        assert!(woke.take_finalize_job(T0 + 4_000).is_none(), "still backing off");
+        assert!(woke.take_finalize_job(T0 + 3_000 + ARCHIVE_RETRY_MIN_MS).is_some());
+    }
+
+    // ---- guests in rated rooms ---------------------------------------------------------------
+
+    fn rated_init(creator: Option<(Color, SeatInit)>) -> RoomInit {
+        RoomInit {
+            rated: true,
+            ..init(TimeControl::Rapid5_3, creator)
+        }
+    }
+
+    #[test]
+    fn guests_only_spectate_rated_rooms() {
+        let alice = user(1, "Alice", 1500.0);
+        let mut room = RoomCore::new(rated_init(Some((Color::Light, seat_user(&alice)))));
+        // The open dark seat is not for a guest...
+        let (g, _) = room.join(None, Some("Randy"), None, T0);
+        assert_eq!(g, ParticipantRole::Spectator);
+        assert!(room.meta().dark.is_none(), "no guest seat was created");
+        assert_eq!(room.status(), RoomStatus::Waiting);
+        assert!(room.take_events().is_empty());
+        // ...but a signed-in user takes it and the game starts.
+        let bob = user(2, "Bob", 1500.0);
+        let (a, _) = room.join(Some(&alice), None, None, T0);
+        let (b, _) = room.join(Some(&bob), None, None, T0);
+        assert_eq!((a, b), (ParticipantRole::Player(Color::Light), ParticipantRole::Player(Color::Dark)));
+        assert_eq!(room.status(), RoomStatus::Active);
+        // Two guests in a fresh rated room: both spectate.
+        let mut empty = RoomCore::new(rated_init(None));
+        assert_eq!(empty.join(None, Some("A"), None, T0).0, ParticipantRole::Spectator);
+        assert_eq!(empty.join(None, Some("B"), None, T0).0, ParticipantRole::Spectator);
+        assert!(empty.meta().light.is_none() && empty.meta().dark.is_none());
+    }
+
+    #[test]
+    fn guest_reservation_and_guest_creator_are_refused_for_rated_rooms() {
+        let alice = user(1, "Alice", 1500.0);
+        let mut room = RoomCore::new(rated_init(Some((Color::Light, seat_user(&alice)))));
+        let guest = ReserveSeat {
+            color: Color::Dark,
+            seat: SeatInit {
+                name: "Randy".into(),
+                user: None,
+            },
+        };
+        assert!(room.reserve_seat(&guest).is_err());
+        assert!(room.meta().dark.is_none());
+        let bob = user(2, "Bob", 1500.0);
+        room.reserve_seat(&ReserveSeat {
+            color: Color::Dark,
+            seat: seat_user(&bob),
+        })
+        .unwrap();
+        // A guest creator is never seated in a rated room, but is in a casual one.
+        let guest_creator = SeatInit {
+            name: "Randy".into(),
+            user: None,
+        };
+        let rated = RoomCore::new(rated_init(Some((Color::Light, guest_creator.clone()))));
+        assert!(rated.meta().light.is_none());
+        let casual = RoomCore::new(init(TimeControl::Rapid5_3, Some((Color::Light, guest_creator))));
+        assert!(casual.meta().light.is_some());
+        // A casual room still seats guests.
+        let mut c = RoomCore::new(init(TimeControl::Rapid5_3, None));
+        assert_eq!(c.join(None, Some("G"), None, T0).0, ParticipantRole::Player(Color::Light));
+        assert!(c
+            .reserve_seat(&ReserveSeat {
+                color: Color::Dark,
+                seat: SeatInit {
+                    name: "H".into(),
+                    user: None
+                }
+            })
+            .is_ok());
     }
 
     #[test]

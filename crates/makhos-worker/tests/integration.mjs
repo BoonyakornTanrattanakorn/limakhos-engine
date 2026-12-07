@@ -668,7 +668,8 @@ async function scenarioPrivateGame() {
   assert.equal(created.room.rated, false);
   assert.equal(created.room.dark.user_id, A.user.id);
   assert.equal(created.room.dark.name, A.name);
-  assert.ok((await roomsList()).some((r) => r.id === id), 'private waiting room is listed like makhos-server');
+  assert.ok(!(await roomsList()).some((r) => r.id === id), 'private rooms are never listed (direct link only)');
+  assert.ok(!(await call('GET', '/api/lobby')).json.rooms.some((r) => r.id === id), 'nor in /api/lobby');
 
   // B sits down first and takes light; A then reclaims the reserved dark seat by token
   const b = await Client.open('B', id, { token: B.token, name: 'ignored-for-users' });
@@ -861,27 +862,163 @@ async function scenarioRatedPrivate() {
   }
 }
 
-async function scenarioRatedGuestOpponent() {
-  // A rated room whose second seat is a guest: nobody's rating may change.
+async function scenarioRatedGuestSpectates() {
+  // A guest may never take a player seat of a rated room: they watch, and a signed-in user still
+  // gets the free seat afterwards.
   const A = await makeUser('Rg');
-  const before = await me(A.token);
+  const B = await makeUser('Rh');
+  const aBefore = await me(A.token);
+  const bBefore = await me(B.token);
   const created = await createRoom({ time_control: '5+3', private: true, rated: true, color: 'light' }, A.token);
   const id = created.room.id;
+  assert.equal(created.room.rated, true);
   const a = await Client.open('A', id, { token: A.token });
   await a.type('welcome');
+
   const g = await Client.open('G', id, { name: 'Randy' });
   const wg = await g.type('welcome');
-  assert.equal(wg.your_role, 'dark');
-  await a.state((s) => s.status === 'active');
+  assert.equal(wg.your_role, 'spectator', 'guest cannot sit in a rated room');
+  assert.equal(wg.state.dark, null, 'the dark seat stays free');
+  assert.equal(wg.state.status, 'waiting');
+  assert.equal(wg.state.spectators, 1);
+  const g2 = await Client.open('G2', id, { name: 'Randy', role: 'player' });
+  assert.equal((await g2.type('welcome')).your_role, 'spectator', 'asking for a seat does not help, with or without a name');
+  g2.close();
+
+  const b = await Client.open('B', id, { token: B.token });
+  assert.equal((await b.type('welcome')).your_role, 'dark', 'a signed-in user takes the free seat');
+  const started = await a.state((s) => s.status === 'active');
+  assert.equal(started.dark.user_id, B.user.id);
+  assert.equal(started.light.user_id, A.user.id);
   a.send({ type: 'move', move: '6-10' });
   await g.state((s) => s.notations.length === 1);
-  g.send({ type: 'resign' });
-  const end = await a.state((s) => s.status === 'finished');
-  assert.equal(end.rating_changes, null, 'no rating changes against a guest');
+  g.send({ type: 'move', move: '27-23' });
+  assert.match((await g.type('error')).message, /Spectators/, 'the guest cannot play');
+  b.send({ type: 'resign' });
+  const end = await g.state((s) => s.status === 'finished');
+  assert.ok(end.rating_changes, 'the rated game between the two users is rated');
   await eventually(async () => (await gamesList()).find((x) => x.id === id), 'archived');
+  assert.ok((await me(A.token)).rating > aBefore.rating, 'winner gained');
+  assert.ok((await me(B.token)).rating < bBefore.rating, 'loser dropped');
+  [a, b, g].forEach((c) => c.close());
+}
+
+async function scenarioConcurrentRatedGames() {
+  // One user wins two rated games that end at the same moment: neither rating update may be lost.
+  const A = await makeUser('Ca');
+  const B = await makeUser('Cb');
+  const C = await makeUser('Cc');
+  const start = await me(A.token);
+  async function seat(opponent) {
+    const created = await createRoom({ time_control: '5+3', private: true, rated: true, color: 'light' }, A.token);
+    const a = await Client.open('A', created.room.id, { token: A.token });
+    await a.type('welcome');
+    const o = await Client.open('O', created.room.id, { token: opponent.token });
+    await o.type('welcome');
+    await a.state((s) => s.status === 'active');
+    return { id: created.room.id, a, o };
+  }
+  const g1 = await seat(B);
+  const g2 = await seat(C);
+  // Both opponents resign together (the DOs archive concurrently).
+  g1.o.send({ type: 'resign' });
+  g2.o.send({ type: 'resign' });
+  const [e1, e2] = await Promise.all([
+    g1.a.state((s) => s.status === 'finished'),
+    g2.a.state((s) => s.status === 'finished'),
+  ]);
+  assert.ok(e1.rating_changes && e2.rating_changes, 'both games are rated');
+  const [first, second] = e1.rating_changes.light_before === start.rating ? [e1, e2] : [e2, e1];
+  assert.equal(first.rating_changes.light_before, start.rating);
+  assert.equal(
+    second.rating_changes.light_before,
+    first.rating_changes.light_after,
+    'the later game started from the earlier game\'s result: no lost update',
+  );
+  await eventually(async () => (await gamesList()).filter((g) => g.id === g1.id || g.id === g2.id).length === 2, 'both archived');
   const after = await me(A.token);
-  assert.equal(after.rating, before.rating, 'rated room with a guest opponent leaves the rating alone');
-  [a, g].forEach((c) => c.close());
+  assert.equal(after.rating, second.rating_changes.light_after);
+  assert.equal(after.games_played, start.games_played + 2);
+  assert.equal(after.wins, start.wins + 2);
+  assert.equal((await me(B.token)).losses, 1);
+  assert.equal((await me(C.token)).losses, 1);
+  [g1.a, g1.o, g2.a, g2.o].forEach((c) => c.close());
+}
+
+async function scenarioLobbyListing() {
+  // Pool nobody else uses: public 5+3 casual.
+  const priv = await createRoom({ time_control: '5+3', private: true, rated: false, guest_name: 'Hidden' });
+  const pub = await createRoom({ time_control: '5+3', mode: 'matchmake', private: false, rated: false, guest_name: 'Open1' });
+  assert.equal(pub.matched, false);
+  let rooms = await roomsList();
+  assert.ok(rooms.some((r) => r.id === pub.room.id), 'public waiting room listed');
+  assert.ok(!rooms.some((r) => r.id === priv.room.id), 'private room not listed');
+  assert.ok(rooms.every((r) => r.private === false), 'only public rooms are ever listed');
+  assert.ok(rooms.length <= 50, 'list is capped');
+  assert.ok(!(await call('GET', '/api/lobby')).json.rooms.some((r) => r.id === priv.room.id));
+
+  // The private room is still reachable by its link.
+  const p1 = await Client.open('P1', priv.room.id, { name: 'Hidden' });
+  assert.equal((await p1.type('welcome')).your_role, 'light');
+  const p2 = await Client.open('P2', priv.room.id, { name: 'Friend' });
+  assert.equal((await p2.type('welcome')).your_role, 'dark');
+  await p1.state((s) => s.status === 'active');
+  await sleep(500);
+  assert.ok(!(await roomsList()).some((r) => r.id === priv.room.id), 'still unlisted while active');
+
+  // An active public room stays listed (so it can be watched) until it finishes.
+  const mm = await createRoom({ time_control: '5+3', mode: 'matchmake', private: false, rated: false, guest_name: 'Open2' });
+  assert.equal(mm.room.id, pub.room.id);
+  const a = await Client.open('A', pub.room.id, { name: 'Open1' });
+  await a.type('welcome');
+  const b = await Client.open('B', pub.room.id, { name: 'Open2' });
+  await b.type('welcome');
+  const active = await eventually(async () => (await roomsList()).find((r) => r.id === pub.room.id && r.status === 'active'), 'active public room listed');
+  assert.equal(active.private, false);
+  a.send({ type: 'resign' });
+  await b.state((s) => s.status === 'finished');
+  await eventually(async () => !(await roomsList()).some((r) => r.id === pub.room.id), 'finished room leaves the list');
+  [p1, p2, a, b].forEach((c) => c.close());
+}
+
+async function scenarioWsInvalidToken() {
+  const U = await makeUser('Wt');
+  const room = await createRoom({ time_control: 'unlimited', private: true, rated: false });
+  // unknown / forged token on a real room: 401, not a silent guest
+  let r = await rawUpgrade(`/ws/room/${room.room.id}?token=${'f'.repeat(64)}`);
+  assert.equal(r.status, 401, 'unresolvable token');
+  assert.match(r.body, /"error"/);
+  r = await rawUpgrade(`/ws/room/${room.room.id}`, { Authorization: `Bearer ${'e'.repeat(64)}` });
+  assert.equal(r.status, 401, 'unresolvable Authorization token');
+  // a token that stopped being valid (logout) is rejected the same way
+  await call('POST', '/api/auth/logout', { token: U.token });
+  r = await rawUpgrade(`/ws/room/${room.room.id}?token=${U.token}`);
+  assert.equal(r.status, 401, 'logged-out token');
+  // the rejected attempts did not seat anybody
+  const guest = await Client.open('G', room.room.id, { name: 'Gina' });
+  const w = await guest.type('welcome');
+  assert.equal(w.your_role, 'light', 'the room is still empty');
+  assert.equal(w.state.light.name, 'Gina');
+  // no token at all remains a guest; a valid token still works
+  const V = await makeUser('Wv');
+  const v = await Client.open('V', room.room.id, { token: V.token });
+  assert.equal((await v.type('welcome')).your_name, V.name);
+  [guest, v].forEach((c) => c.close());
+}
+
+async function scenarioMalformedRoomIds() {
+  // Only ids LobbyDO can generate (8 lowercase hex) reach a Durable Object; everything else is a
+  // 404 from the Worker itself.
+  for (const bad of ['abc', 'DEADBEEF', 'deadbeef0', 'deadbeeg', 'dead-eef', 'room_001', 'bad%20id', '..%2F..%2Fab', 'a'.repeat(65)]) {
+    const r = await rawUpgrade(`/ws/room/${bad}?name=x`);
+    assert.equal(r.status, 404, `${bad} -> ${r.status}`);
+    assert.ok(r.body.includes('"error"'), r.body);
+  }
+  const u = await makeUser('Mr');
+  const r = await rawUpgrade(`/ws/room/NOTVALID1?token=${u.token}`);
+  assert.equal(r.status, 404, 'malformed id is 404 before any session lookup');
+  // a well-formed but unknown id still reaches its (empty) Durable Object and is a 404 there
+  assert.equal((await rawUpgrade('/ws/room/0123abcd')).status, 404);
 }
 
 async function scenarioMatchmakingGuests() {
@@ -1196,7 +1333,11 @@ async function main() {
   await scenario('private game: relay, clocks, spectator, resign, archive, PDN', scenarioPrivateGame);
   await scenario('guest vs guest: unrated, guests cannot create rated rooms', scenarioGuestGame);
   await scenario('rated private game: ratings from fresh D1 values, two games in a row', scenarioRatedPrivate);
-  await scenario('rated room with a guest opponent changes no rating', scenarioRatedGuestOpponent);
+  await scenario('rated room: a guest can only spectate, a signed-in user takes the seat', scenarioRatedGuestSpectates);
+  await scenario('concurrent rated games of one user: no rating update is lost', scenarioConcurrentRatedGames);
+  await scenario('lobby list: private rooms hidden, active public rooms listed', scenarioLobbyListing);
+  await scenario('websocket: an unresolvable token is a 401, not a guest', scenarioWsInvalidToken);
+  await scenario('websocket: malformed room ids are 404 at the Worker', scenarioMalformedRoomIds);
   await scenario('matchmaking: guests pair into one room', scenarioMatchmakingGuests);
   await scenario('matchmaking: signed-in users pair (rated) and ratings move', scenarioMatchmakingRated);
   await scenario('unknown room websocket is a 404', scenarioUnknownRoom);

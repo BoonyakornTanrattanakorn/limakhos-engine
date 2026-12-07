@@ -3416,15 +3416,18 @@ class LimakhosApp {
     this.onlineError = null;
     this.updateUrlRoomParam(cleanId);
 
+    const usedToken = this.authToken;
+    let welcomed = false;
     this.onlineConn = this.online.connectRoom(
       cleanId,
       {
-        token: this.authToken,
-        guestName: this.authToken ? undefined : this.guestName,
+        token: usedToken,
+        guestName: usedToken ? undefined : this.guestName,
         role,
       },
       {
         onWelcome: (msg) => {
+          welcomed = true;
           this.onlineRole = msg.your_role;
           this.orientation = msg.your_role === "dark" ? "dark" : "light";
           this.renderShell();
@@ -3440,10 +3443,39 @@ class LimakhosApp {
         },
         onClose: () => {
           this.stopClock();
+          // The server answers an upgrade carrying a stale token with 401, which a browser
+          // WebSocket cannot read: it just closes before the welcome. Find out why.
+          if (usedToken && !welcomed && this.onlineRoomId === cleanId && this.authToken === usedToken) {
+            void this.handleRejectedSocketToken(usedToken, cleanId);
+          }
         },
       },
     );
     this.renderShell();
+  }
+
+  /**
+   * A room connection that used `token` closed before it was accepted. If the server no longer
+   * accepts the token (expired or logged out elsewhere), drop it exactly like the lobby path does,
+   * leave the room and ask for a new sign-in instead of silently playing as a guest.
+   */
+  private async handleRejectedSocketToken(token: string, roomId: string): Promise<void> {
+    try {
+      await this.online.me(token);
+      return; // the token is fine: some other connection problem
+    } catch (err) {
+      if (!(err instanceof OnlineApiError && err.status === 401)) return;
+    }
+    if (this.authToken !== token) return; // signed out / in again meanwhile
+    this.authToken = null;
+    this.authUser = null;
+    localStorage.removeItem(LS_TOKEN_KEY);
+    if (this.onlineRoomId === roomId) this.leaveOnlineRoom(true);
+    const message = this.t().sessionExpired;
+    this.onlineError = message;
+    this.showToast(message);
+    this.renderUserChip();
+    this.renderOnlinePanel();
   }
 
   private leaveOnlineRoom(resetBoard: boolean): void {

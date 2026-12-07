@@ -272,17 +272,41 @@ mod glue {
             .filter(|s| !s.trim().is_empty())
     }
 
+    /// Cache key of the "JWKS was force-refreshed recently" marker (see [`load_keys`]).
+    const REFRESH_MARKER_URL: &str = "https://www.googleapis.com/oauth2/v3/certs?limakhos-refresh-marker=1";
+    /// Minimum time between forced refetches (unknown `kid` must not let anybody make this Worker
+    /// hammer Google by sending tokens with random key ids).
+    const REFRESH_MARKER_TTL_SECS: u32 = 60;
+
     /// Google's signing keys: `GOOGLE_JWKS_OVERRIDE` if set, else the Cache API, else a fetch
     /// (stored in the Cache API with Google's own `max-age`, clamped).
-    async fn load_keys(env: &Env) -> std::result::Result<Vec<Jwk>, VerifyError> {
+    ///
+    /// `bypass_cache` (used once when a token names a `kid` the cached keys lack, i.e. Google
+    /// rotated keys earlier than the cache expiry) skips the cached copy and refetches, but at
+    /// most once per [`REFRESH_MARKER_TTL_SECS`] per colo.
+    async fn load_keys(env: &Env, bypass_cache: bool) -> std::result::Result<Vec<Jwk>, VerifyError> {
         if let Some(raw) = env_string(env, "GOOGLE_JWKS_OVERRIDE") {
             return parse_jwks(&raw).map_err(|e| internal(format!("GOOGLE_JWKS_OVERRIDE: {e}")));
         }
         let cache = Cache::default();
-        if let Ok(Some(mut hit)) = cache.get(GOOGLE_JWKS_URL, false).await {
-            if let Ok(body) = hit.text().await {
-                if let Ok(keys) = parse_jwks(&body) {
-                    return Ok(keys);
+        let mut use_cache = true;
+        if bypass_cache {
+            let recently = matches!(cache.get(REFRESH_MARKER_URL, false).await, Ok(Some(_)));
+            if !recently {
+                use_cache = false;
+                let headers = Headers::new();
+                let _ = headers.set("Cache-Control", &format!("public, max-age={REFRESH_MARKER_TTL_SECS}"));
+                if let Ok(marker) = Response::ok("1") {
+                    let _ = cache.put(REFRESH_MARKER_URL, marker.with_headers(headers)).await;
+                }
+            }
+        }
+        if use_cache {
+            if let Ok(Some(mut hit)) = cache.get(GOOGLE_JWKS_URL, false).await {
+                if let Ok(body) = hit.text().await {
+                    if let Ok(keys) = parse_jwks(&body) {
+                        return Ok(keys);
+                    }
                 }
             }
         }
@@ -324,8 +348,13 @@ mod glue {
             .ok_or_else(|| internal("GOOGLE_CLIENT_ID is not configured"))?;
         let test_mode = env_string(env, "GOOGLE_JWKS_OVERRIDE").is_some();
 
-        let keys = load_keys(env).await?;
+        let mut keys = load_keys(env, false).await?;
         let kid = jwt.header.kid.as_deref().unwrap_or_default();
+        if find_rsa_key(&keys, kid).is_none() && !test_mode {
+            // Unknown key id with a cached JWKS: Google may have rotated its keys. Refetch once
+            // (bypassing the cache) before rejecting the token.
+            keys = load_keys(env, true).await?;
+        }
         let (n, e) = find_rsa_key(&keys, kid)
             .ok_or_else(|| VerifyError::Invalid("Unknown token signing key".into()))?;
         let ok = verify_rs256(n, e, jwt.signing_input.as_bytes(), &jwt.signature)
