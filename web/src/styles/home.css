@@ -519,6 +519,12 @@ button.site-brand:hover .site-brand-title {
   .home-side {
     order: 3;
     display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .home-side > * {
+    width: 100%;
   }
 
   .home-cta {
@@ -731,7 +737,7 @@ button.site-brand:hover .site-brand-title {
 
 @media (max-width: 759px) {
   .heatmap {
-    --heat-size: 10px;
+    --heat-size: 9px;
     --heat-gap: 2px;
   }
 
