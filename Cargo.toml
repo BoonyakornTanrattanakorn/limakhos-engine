@@ -8,6 +8,9 @@ members = [
     "crates/makhos-tb",
     "crates/makhos-puzzles",
 ]
+# makhos-worker targets Cloudflare Workers (wasm32) and keeps its own Cargo.lock so its
+# wasm-bindgen / worker-build versions never constrain the web wasm build. See crates/makhos-worker/README.md.
+exclude = ["crates/makhos-worker"]
 
 [workspace.package]
 version = "0.1.0"

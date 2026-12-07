@@ -1,0 +1,20 @@
+{
+  "name": "makhos-worker",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Cloudflare Workers backend for Limakhos (Rust / workers-rs)",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "build": "worker-build --release",
+    "deploy": "wrangler deploy",
+    "test:unit": "cargo test",
+    "test:integration": "echo \"TODO: integration tests (tests/) not written yet\" && exit 0"
+  },
+  "devDependencies": {
+    "wrangler": "4.171.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261201.1": true
+  }
+}

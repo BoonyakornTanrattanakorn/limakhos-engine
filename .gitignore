@@ -24,3 +24,10 @@ Thumbs.db
 .idea/
 .env
 .env.local
+
+# Cloudflare worker crate (own cargo target dir, wrangler state, build output)
+crates/makhos-worker/target/
+crates/makhos-worker/node_modules/
+crates/makhos-worker/.wrangler/
+crates/makhos-worker/build/
+crates/makhos-worker/.dev.vars
