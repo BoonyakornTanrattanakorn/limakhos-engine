@@ -497,6 +497,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "makhos-puzzles"
+version = "0.1.0"
+dependencies = [
+ "makhos-core",
+ "makhos-engine",
+ "makhos-tb",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "makhos-server"
 version = "0.1.0"
 dependencies = [

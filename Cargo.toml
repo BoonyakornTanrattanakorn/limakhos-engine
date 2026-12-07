@@ -6,6 +6,7 @@ members = [
     "crates/makhos-wasm",
     "crates/makhos-server",
     "crates/makhos-tb",
+    "crates/makhos-puzzles",
 ]
 
 [workspace.package]
