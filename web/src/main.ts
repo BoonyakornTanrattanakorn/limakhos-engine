@@ -7,7 +7,7 @@ import {
   WHITE_FIRST_START_FEN,
   parseFenForDisplay,
 } from "./board/coords";
-import { MakhosBoard, type BoardArrow, type BoardBadge } from "./board/MakhosBoard";
+import { MakhosBoard, type BoardArrow, type BoardBadge, type BoardState } from "./board/MakhosBoard";
 import {
   AnalysisCancelledError,
   MakhosEngineClient,
@@ -70,14 +70,21 @@ import {
 import { evalToLightPercent, formatClockMs, formatEvalLight } from "./ui/eval";
 import { ICONS } from "./ui/icons";
 import {
+  ANIMATION_MS,
+  ANIMATION_SPEEDS,
   BOARD_THEMES,
+  PIECE_SETS,
   applyThemeAttributes,
   loadUiPrefs,
   saveUiPrefs,
+  type AnimationSpeed,
   type BoardTheme,
+  type PieceSet,
   type UiPrefs,
   type UiTheme,
 } from "./ui/prefs";
+import { playSound, setSoundEnabled, unlockAudio } from "./ui/sound";
+import { renderPieceSvg } from "./board/pieces";
 
 type PlayMode = "analysis" | "ai" | "local" | "online" | "basics" | "puzzles" | "practice" | "trainer";
 type NavMenuGroup = "play" | "learn" | "tools";
@@ -177,6 +184,13 @@ interface HistoryEntry {
   lastMove: { from: number; to: number; path?: number[] } | null;
 }
 
+/** Piece artwork for the settings popover, with ids prefixed so it never shadows the board's gradients. */
+function previewPieceSvg(color: Color, kind: "man" | "king", set: PieceSet): string {
+  return renderPieceSvg(color, kind, set)
+    .replace(/id="mk-/g, 'id="pv-mk-')
+    .replace(/url\(#mk-/g, "url(#pv-mk-");
+}
+
 function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, "&amp;")
@@ -239,6 +253,9 @@ class LimakhosApp {
   private engineLoadError: string | null = null;
   private initialBootCancelled = false;
   private forcedOutcome: GameOutcome | null = null;
+
+  /** Last position handed to the board; drives slide animations and move sounds. */
+  private lastShown: { fen: string; kings: number; over: boolean } | null = null;
 
   private clocksMs: Record<Color, number> = { light: 0, dark: 0 };
   private clockTimer: number | null = null;
@@ -356,6 +373,9 @@ class LimakhosApp {
   constructor(root: HTMLElement) {
     this.root = root;
     applyThemeAttributes(this.prefs);
+    setSoundEnabled(this.prefs.sound);
+    window.addEventListener("pointerdown", () => unlockAudio(), { once: true, capture: true });
+    window.addEventListener("keydown", () => unlockAudio(), { once: true, capture: true });
 
     const urlParams = new URLSearchParams(window.location.search);
     const urlRoom = urlParams.get("room")?.trim();
@@ -561,6 +581,7 @@ class LimakhosApp {
     this.showMainDiagonal = this.prefs.showMainDiagonal;
     saveUiPrefs(this.prefs);
     applyThemeAttributes(this.prefs);
+    setSoundEnabled(this.prefs.sound);
   }
 
   private async initOnlineFromUrl(roomId: string): Promise<void> {
@@ -734,6 +755,19 @@ class LimakhosApp {
       blue: t.boardBlue,
       green: t.boardGreen,
       walnut: t.boardWalnut,
+      purple: t.boardPurple,
+      grey: t.boardGrey,
+    };
+    const pieceLabelMap: Record<PieceSet, string> = {
+      classic: t.pieceClassic,
+      flat: t.pieceFlat,
+      outline: t.pieceOutline,
+    };
+    const animLabelMap: Record<AnimationSpeed, string> = {
+      off: t.animOff,
+      fast: t.animFast,
+      normal: t.animNormal,
+      slow: t.animSlow,
     };
 
     const isPlayGroup = this.mode === "ai" || this.mode === "online" || this.mode === "local";
@@ -931,7 +965,71 @@ class LimakhosApp {
                 </div>
 
                 <div>
+                  <div class="settings-section-title">${t.pieceSetTitle}</div>
+                  <div class="swatch-grid is-pieces">
+                    ${PIECE_SETS.map(
+                      (ps) => `
+                        <button
+                          type="button"
+                          class="swatch-btn ${this.prefs.pieceSet === ps ? "is-active" : ""}"
+                          data-piece-set="${ps}"
+                        >
+                          <span class="piece-preview">
+                            ${previewPieceSvg("light", "man", ps)}
+                            ${previewPieceSvg("dark", "king", ps)}
+                          </span>
+                          <span>${escapeHtml(pieceLabelMap[ps])}</span>
+                        </button>
+                      `,
+                    ).join("")}
+                  </div>
+                </div>
+
+                <div>
+                  <div class="settings-section-title">${t.animationLabel}</div>
+                  <div class="segmented-group" id="anim-group">
+                    ${ANIMATION_SPEEDS.map(
+                      (sp) => `
+                        <button type="button" class="seg-btn ${this.prefs.animation === sp ? "is-active" : ""}" data-anim="${sp}">
+                          ${escapeHtml(animLabelMap[sp])}
+                        </button>
+                      `,
+                    ).join("")}
+                  </div>
+                </div>
+
+                <div>
                   <div class="settings-section-title">${t.boardOptions}</div>
+                  <div class="theme-toggle-row">
+                    <span>${t.soundToggle}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked="${this.prefs.sound}"
+                      class="li-switch ${this.prefs.sound ? "is-on" : ""}"
+                      id="btn-sound"
+                    ></button>
+                  </div>
+                  <div class="theme-toggle-row">
+                    <span>${t.highlightLastToggle}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked="${this.prefs.highlightLastMove}"
+                      class="li-switch ${this.prefs.highlightLastMove ? "is-on" : ""}"
+                      id="btn-highlight"
+                    ></button>
+                  </div>
+                  <div class="theme-toggle-row">
+                    <span>${t.legalMovesToggle}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked="${this.prefs.showLegalMoves}"
+                      class="li-switch ${this.prefs.showLegalMoves ? "is-on" : ""}"
+                      id="btn-legal"
+                    ></button>
+                  </div>
                   <div class="theme-toggle-row">
                     <span>${t.numbersToggle}</span>
                     <button
@@ -1121,6 +1219,7 @@ class LimakhosApp {
         lastMove: this.timeline[this.cursor]?.lastMove ?? null,
         arrows: this.computeBoardArrows(),
         badge: this.computeReviewBadge(),
+        ...this.boardViewPrefs(),
       },
       (mv) => void this.handleUserMove(mv),
     );
@@ -1252,6 +1351,24 @@ class LimakhosApp {
     this.root.querySelectorAll<HTMLButtonElement>("[data-board-theme]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.boardTheme === this.prefs.boardTheme);
     });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-piece-set]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.pieceSet === this.prefs.pieceSet);
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-anim]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.anim === this.prefs.animation);
+    });
+    const switches: Array<[string, boolean]> = [
+      ["#btn-sound", this.prefs.sound],
+      ["#btn-highlight", this.prefs.highlightLastMove],
+      ["#btn-legal", this.prefs.showLegalMoves],
+    ];
+    for (const [sel, on] of switches) {
+      const el = this.root.querySelector<HTMLButtonElement>(sel);
+      if (el) {
+        el.classList.toggle("is-on", on);
+        el.setAttribute("aria-checked", String(on));
+      }
+    }
     const numsBtn = this.root.querySelector<HTMLButtonElement>("#btn-nums");
     if (numsBtn) {
       numsBtn.classList.toggle("is-on", this.showNumbers);
@@ -1408,6 +1525,46 @@ class LimakhosApp {
         this.updatePrefs({ boardTheme });
         this.syncSettingsPopover();
       });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>("[data-piece-set]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pieceSet = btn.dataset.pieceSet as PieceSet;
+        if (!PIECE_SETS.includes(pieceSet)) return;
+        this.updatePrefs({ pieceSet });
+        this.syncSettingsPopover();
+        this.syncBoard();
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>("[data-anim]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const animation = btn.dataset.anim as AnimationSpeed;
+        if (!ANIMATION_SPEEDS.includes(animation)) return;
+        this.updatePrefs({ animation });
+        this.syncSettingsPopover();
+      });
+    });
+
+    this.root.querySelector("#btn-sound")?.addEventListener("click", () => {
+      this.updatePrefs({ sound: !this.prefs.sound });
+      this.syncSettingsPopover();
+      if (this.prefs.sound) {
+        unlockAudio();
+        playSound("move");
+      }
+    });
+
+    this.root.querySelector("#btn-highlight")?.addEventListener("click", () => {
+      this.updatePrefs({ highlightLastMove: !this.prefs.highlightLastMove });
+      this.syncSettingsPopover();
+      this.syncBoard();
+    });
+
+    this.root.querySelector("#btn-legal")?.addEventListener("click", () => {
+      this.updatePrefs({ showLegalMoves: !this.prefs.showLegalMoves });
+      this.syncSettingsPopover();
+      this.syncBoard();
     });
 
     this.root.querySelector("#btn-nums")?.addEventListener("click", () => {
@@ -2582,8 +2739,55 @@ class LimakhosApp {
     return arrows;
   }
 
+  private boardViewPrefs(): Pick<
+    BoardState,
+    "pieceSet" | "highlightLastMove" | "showLegalMoves" | "animationMs"
+  > {
+    return {
+      pieceSet: this.prefs.pieceSet,
+      highlightLastMove: this.prefs.highlightLastMove,
+      showLegalMoves: this.prefs.showLegalMoves,
+      animationMs: ANIMATION_MS[this.prefs.animation],
+    };
+  }
+
+  /**
+   * Compare the position about to be shown with the previous one: a position exactly one
+   * move further along gets a slide animation and a move sound; a game that just finished
+   * gets the end-of-game sound.
+   */
+  private detectBoardChange(): {
+    forward: boolean;
+    capture: boolean;
+    king: boolean;
+    ended: boolean;
+  } | null {
+    const entry = this.timeline[this.cursor];
+    const pieces = this.currentSnapshot?.pieces ?? this.displayPosition.pieces;
+    const kings = pieces.filter((p) => p.kind === "king").length;
+    const over = this.effectiveOutcome().type !== "ongoing";
+    const prev = this.lastShown;
+    this.lastShown = { fen: entry?.fen ?? "", kings, over };
+    if (!entry || !prev) return null;
+    const ended = over && !prev.over;
+    const forward =
+      prev.fen !== entry.fen &&
+      this.cursor > 0 &&
+      Boolean(entry.lastMove) &&
+      this.timeline[this.cursor - 1]?.fen === prev.fen;
+    if (!forward && !ended) return null;
+    return {
+      forward,
+      capture: (entry.notation ?? "").includes("x"),
+      king: forward && kings > prev.kings,
+      ended,
+    };
+  }
+
   private syncBoard(): void {
-    if (this.trainerAnimateNext) {
+    if (!this.board) return;
+    const change = this.detectBoardChange();
+    if (this.trainerAnimateNext || change?.forward) {
       this.trainerAnimateNext = false;
       this.board.animateNextMove();
     }
@@ -2598,7 +2802,16 @@ class LimakhosApp {
       lastMove: this.timeline[this.cursor]?.lastMove ?? null,
       arrows: this.computeBoardArrows(),
       badge: this.computeReviewBadge(),
+      ...this.boardViewPrefs(),
     });
+    if (change && !this.reviewActive) {
+      if (change.forward) {
+        playSound(change.king ? "king" : change.capture ? "capture" : "move");
+      }
+      if (change.ended && this.mode !== "puzzles" && this.mode !== "trainer" && this.mode !== "basics") {
+        window.setTimeout(() => playSound("end"), change.forward ? 180 : 0);
+      }
+    }
   }
 
   /** Move-quality mark drawn on the destination square of the move that led to the shown position. */

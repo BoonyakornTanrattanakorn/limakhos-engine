@@ -1,15 +1,26 @@
 import type { Locale } from "../i18n/messages";
 
 export type UiTheme = "dark" | "light";
-export type BoardTheme = "brown" | "blue" | "green" | "walnut";
+export type BoardTheme = "brown" | "blue" | "green" | "walnut" | "purple" | "grey";
+export type PieceSet = "classic" | "flat" | "outline";
+export type AnimationSpeed = "off" | "fast" | "normal" | "slow";
 
 export interface UiPrefs {
   uiTheme: UiTheme;
   boardTheme: BoardTheme;
+  pieceSet: PieceSet;
   showNumbers: boolean;
   showMainDiagonal: boolean;
   blackFirst: boolean;
   locale: Locale;
+  /** Play synthesized move / capture / game-end sounds. */
+  sound: boolean;
+  /** Piece slide animation speed. */
+  animation: AnimationSpeed;
+  /** Tint the squares of the last move. */
+  highlightLastMove: boolean;
+  /** Show dots on legal destination squares of the selected piece. */
+  showLegalMoves: boolean;
 }
 
 export const LS_UI_PREFS_KEY = "limakhos_ui_prefs_v1";
@@ -23,15 +34,34 @@ export const BOARD_THEMES: ReadonlyArray<{
   { id: "blue", lightHex: "#dee3e6", darkHex: "#8ca2ad" },
   { id: "green", lightHex: "#ffffdd", darkHex: "#86a666" },
   { id: "walnut", lightHex: "#d7b892", darkHex: "#7d5434" },
+  { id: "purple", lightHex: "#d9cfe3", darkHex: "#8a6fa6" },
+  { id: "grey", lightHex: "#dcdcdc", darkHex: "#8d8d8d" },
 ];
+
+export const PIECE_SETS: ReadonlyArray<PieceSet> = ["classic", "flat", "outline"];
+
+/** Duration of the piece slide animation per speed setting (0 disables it). */
+export const ANIMATION_MS: Readonly<Record<AnimationSpeed, number>> = {
+  off: 0,
+  fast: 150,
+  normal: 280,
+  slow: 520,
+};
+
+export const ANIMATION_SPEEDS: ReadonlyArray<AnimationSpeed> = ["off", "fast", "normal", "slow"];
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
   uiTheme: "dark",
   boardTheme: "brown",
+  pieceSet: "classic",
   showNumbers: true,
   showMainDiagonal: true,
   blackFirst: false,
   locale: "th",
+  sound: true,
+  animation: "normal",
+  highlightLastMove: true,
+  showLegalMoves: true,
 };
 
 function isUiTheme(value: unknown): value is UiTheme {
@@ -39,7 +69,15 @@ function isUiTheme(value: unknown): value is UiTheme {
 }
 
 function isBoardTheme(value: unknown): value is BoardTheme {
-  return value === "brown" || value === "blue" || value === "green" || value === "walnut";
+  return BOARD_THEMES.some((theme) => theme.id === value);
+}
+
+function isPieceSet(value: unknown): value is PieceSet {
+  return PIECE_SETS.includes(value as PieceSet);
+}
+
+function isAnimationSpeed(value: unknown): value is AnimationSpeed {
+  return ANIMATION_SPEEDS.includes(value as AnimationSpeed);
 }
 
 function isLocale(value: unknown): value is Locale {
@@ -55,6 +93,28 @@ function getStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+function pickBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+/** Validate every field individually, replacing invalid ones with defaults. */
+export function normalizePrefs(raw: Partial<Record<keyof UiPrefs, unknown>>): UiPrefs {
+  const d = DEFAULT_UI_PREFS;
+  return {
+    uiTheme: isUiTheme(raw.uiTheme) ? raw.uiTheme : d.uiTheme,
+    boardTheme: isBoardTheme(raw.boardTheme) ? raw.boardTheme : d.boardTheme,
+    pieceSet: isPieceSet(raw.pieceSet) ? raw.pieceSet : d.pieceSet,
+    showNumbers: pickBool(raw.showNumbers, d.showNumbers),
+    showMainDiagonal: pickBool(raw.showMainDiagonal, d.showMainDiagonal),
+    blackFirst: pickBool(raw.blackFirst, d.blackFirst),
+    locale: isLocale(raw.locale) ? raw.locale : d.locale,
+    sound: pickBool(raw.sound, d.sound),
+    animation: isAnimationSpeed(raw.animation) ? raw.animation : d.animation,
+    highlightLastMove: pickBool(raw.highlightLastMove, d.highlightLastMove),
+    showLegalMoves: pickBool(raw.showLegalMoves, d.showLegalMoves),
+  };
 }
 
 export function loadUiPrefs(): UiPrefs {
@@ -79,20 +139,7 @@ export function loadUiPrefs(): UiPrefs {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { ...DEFAULT_UI_PREFS };
     }
-    const obj = parsed as Record<string, unknown>;
-    return {
-      uiTheme: isUiTheme(obj.uiTheme) ? obj.uiTheme : DEFAULT_UI_PREFS.uiTheme,
-      boardTheme: isBoardTheme(obj.boardTheme) ? obj.boardTheme : DEFAULT_UI_PREFS.boardTheme,
-      showNumbers:
-        typeof obj.showNumbers === "boolean" ? obj.showNumbers : DEFAULT_UI_PREFS.showNumbers,
-      showMainDiagonal:
-        typeof obj.showMainDiagonal === "boolean"
-          ? obj.showMainDiagonal
-          : DEFAULT_UI_PREFS.showMainDiagonal,
-      blackFirst:
-        typeof obj.blackFirst === "boolean" ? obj.blackFirst : DEFAULT_UI_PREFS.blackFirst,
-      locale: isLocale(obj.locale) ? obj.locale : DEFAULT_UI_PREFS.locale,
-    };
+    return normalizePrefs(parsed as Record<string, unknown>);
   } catch {
     return { ...DEFAULT_UI_PREFS };
   }
@@ -104,28 +151,16 @@ export function saveUiPrefs(prefs: UiPrefs): void {
     return;
   }
 
-  const normalized: UiPrefs = {
-    uiTheme: isUiTheme(prefs.uiTheme) ? prefs.uiTheme : DEFAULT_UI_PREFS.uiTheme,
-    boardTheme: isBoardTheme(prefs.boardTheme) ? prefs.boardTheme : DEFAULT_UI_PREFS.boardTheme,
-    showNumbers:
-      typeof prefs.showNumbers === "boolean" ? prefs.showNumbers : DEFAULT_UI_PREFS.showNumbers,
-    showMainDiagonal:
-      typeof prefs.showMainDiagonal === "boolean"
-        ? prefs.showMainDiagonal
-        : DEFAULT_UI_PREFS.showMainDiagonal,
-    blackFirst:
-      typeof prefs.blackFirst === "boolean" ? prefs.blackFirst : DEFAULT_UI_PREFS.blackFirst,
-    locale: isLocale(prefs.locale) ? prefs.locale : DEFAULT_UI_PREFS.locale,
-  };
-
   try {
-    storage.setItem(LS_UI_PREFS_KEY, JSON.stringify(normalized));
+    storage.setItem(LS_UI_PREFS_KEY, JSON.stringify(normalizePrefs(prefs)));
   } catch {
     // Ignore storage quota or security errors.
   }
 }
 
-export function applyThemeAttributes(prefs: Pick<UiPrefs, "uiTheme" | "boardTheme">): void {
+export function applyThemeAttributes(
+  prefs: Pick<UiPrefs, "uiTheme" | "boardTheme"> & Partial<Pick<UiPrefs, "pieceSet">>,
+): void {
   if (typeof document === "undefined" || !document.documentElement) {
     return;
   }
@@ -134,4 +169,5 @@ export function applyThemeAttributes(prefs: Pick<UiPrefs, "uiTheme" | "boardThem
   root.dataset.boardTheme = isBoardTheme(prefs.boardTheme)
     ? prefs.boardTheme
     : DEFAULT_UI_PREFS.boardTheme;
+  root.dataset.pieceSet = isPieceSet(prefs.pieceSet) ? prefs.pieceSet : DEFAULT_UI_PREFS.pieceSet;
 }

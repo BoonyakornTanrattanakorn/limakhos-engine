@@ -286,3 +286,23 @@
   pointer-events: none;
   z-index: 5;
 }
+
+/* Extra board themes */
+[data-board-theme="purple"] {
+  --sq-light: #d9cfe3;
+  --sq-dark: #8a6fa6;
+  --sq-dark-diag: #7b6097;
+  --sq-coord-on-dark: rgba(240, 232, 248, 0.92);
+}
+
+[data-board-theme="grey"] {
+  --sq-light: #dcdcdc;
+  --sq-dark: #8d8d8d;
+  --sq-dark-diag: #808080;
+  --sq-coord-on-dark: rgba(245, 245, 245, 0.92);
+}
+
+/* Flat / outline piece sets render without the heavy drop shadow */
+.makhos-piece .piece-svg.is-flat {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+}

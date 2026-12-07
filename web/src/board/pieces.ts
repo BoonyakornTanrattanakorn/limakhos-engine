@@ -1,10 +1,38 @@
 import type { Color, PieceKind } from "../engine/types";
+import type { PieceSet } from "../ui/prefs";
+
+/** Render a piece SVG (`0 0 100 100`) in the requested piece set. */
+export function renderPieceSvg(color: Color, kind: PieceKind, set: PieceSet = "classic"): string {
+  if (set === "flat") return renderFlatPiece(color, kind, false);
+  if (set === "outline") return renderFlatPiece(color, kind, true);
+  return renderClassicPiece(color, kind);
+}
+
+/** Flat, Lidraughts-style discs: solid fill (or a bold outline) with a simple crown for kings. */
+function renderFlatPiece(color: Color, kind: PieceKind, outline: boolean): string {
+  const isLight = color === "light";
+  const fill = outline ? (isLight ? "#f7f3ea" : "#2a2b30") : isLight ? "#f2ebdb" : "#33343a";
+  const stroke = isLight ? "#6e5f45" : "#0e0e10";
+  const inner = isLight ? "#cdbf9f" : "#5a5c66";
+  const crown = isLight ? "#b57d18" : "#f0be4d";
+  const discs = outline
+    ? `<circle cx="50" cy="50" r="42" fill="${fill}" stroke="${stroke}" stroke-width="7"/>
+       <circle cx="50" cy="50" r="28" fill="none" stroke="${inner}" stroke-width="4"/>`
+    : `<circle cx="50" cy="50" r="43" fill="${fill}" stroke="${stroke}" stroke-width="3"/>
+       <circle cx="50" cy="50" r="31" fill="none" stroke="${inner}" stroke-width="3"/>`;
+  const king =
+    kind === "king"
+      ? `<path d="M 31 62 L 28 38 L 41 49 L 50 33 L 59 49 L 72 38 L 69 62 Z" fill="${crown}" stroke="${stroke}" stroke-width="2.4" stroke-linejoin="round"/>
+         <rect x="31" y="64" width="38" height="5" rx="1.5" fill="${crown}" stroke="${stroke}" stroke-width="2"/>`
+      : "";
+  return `<svg class="piece-svg is-flat" viewBox="0 0 100 100" aria-hidden="true">${discs}${king}</svg>`;
+}
 
 /**
  * Render a crisp, Lidraughts/Lichess-inspired turned-disc SVG piece
  * in a `0 0 100 100` coordinate space with deterministic gradient IDs.
  */
-export function renderPieceSvg(color: Color, kind: PieceKind): string {
+function renderClassicPiece(color: Color, kind: PieceKind): string {
   const idSuffix = `${color}-${kind}`;
   const isLight = color === "light";
   const isKing = kind === "king";

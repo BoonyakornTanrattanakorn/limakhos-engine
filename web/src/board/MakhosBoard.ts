@@ -6,6 +6,7 @@ import {
   squareToRowCol,
 } from "./coords";
 import { renderPieceSvg } from "./pieces";
+import type { PieceSet } from "../ui/prefs";
 
 export interface BoardArrow {
   from: number;
@@ -34,6 +35,14 @@ export interface BoardState {
   lastMove?: { from: number; to: number; path?: number[] } | null;
   arrows?: BoardArrow[];
   badge?: BoardBadge | null;
+  /** Piece artwork; defaults to `classic`. */
+  pieceSet?: PieceSet;
+  /** Tint the last-move squares (default true). */
+  highlightLastMove?: boolean;
+  /** Draw dots on legal destination squares (default true). */
+  showLegalMoves?: boolean;
+  /** Slide animation duration in ms; 0 disables sliding (default 300). */
+  animationMs?: number;
 }
 
 export type OnMoveSelected = (move: MoveDto) => void;
@@ -68,6 +77,8 @@ export class MakhosBoard {
   private state: BoardState;
   private onMove: OnMoveSelected;
   private animateNext = false;
+  /** The next move was dragged by the user, so the piece is already at its destination. */
+  private suppressSlide = false;
 
   /** Current multi-step prefix selected by the user (e.g. `[5]` or `[5, 14]`). */
   private selectedPrefix: number[] = [];
@@ -301,12 +312,14 @@ export class MakhosBoard {
     const stepIdx = this.selectedPrefix.length;
     const finalMatches = candidates.filter((m) => m.to === dropSq);
     if (finalMatches.length === 1) {
+      this.suppressSlide = true;
       this.commitMove(finalMatches[0]);
       return;
     }
 
     const stepMatches = candidates.filter((m) => m.path[stepIdx] === dropSq);
     if (stepMatches.length === 1 && stepMatches[0].path.length === stepIdx + 1) {
+      this.suppressSlide = true;
       this.commitMove(stepMatches[0]);
       return;
     }
@@ -416,7 +429,7 @@ export class MakhosBoard {
     }
 
     const lastSquares = new Set<number>();
-    if (this.state.lastMove) {
+    if (this.state.lastMove && this.state.highlightLastMove !== false) {
       lastSquares.add(this.state.lastMove.from);
       lastSquares.add(this.state.lastMove.to);
     }
@@ -460,9 +473,13 @@ export class MakhosBoard {
           if (nextStepTargets.has(sq) || finalTargets.has(sq)) {
             cell.classList.add("is-legal-dest");
             cell.dataset.legalDest = "true";
-            const dot = document.createElement("span");
-            dot.className = finalTargets.has(sq) ? "move-dot is-final" : "move-dot is-step";
-            cell.appendChild(dot);
+            const isFinal = finalTargets.has(sq);
+            // Intermediate jump landings are always shown: they disambiguate multi-jumps.
+            if (!isFinal || this.state.showLegalMoves !== false) {
+              const dot = document.createElement("span");
+              dot.className = isFinal ? "move-dot is-final" : "move-dot is-step";
+              cell.appendChild(dot);
+            }
           }
         }
 
@@ -485,7 +502,7 @@ export class MakhosBoard {
       el.dataset.square = String(p.square);
       el.style.left = `${displayCol * 12.5}%`;
       el.style.top = `${displayRow * 12.5}%`;
-      el.innerHTML = renderPieceSvg(p.color, p.kind);
+      el.innerHTML = renderPieceSvg(p.color, p.kind, this.state.pieceSet ?? "classic");
 
       this.piecesLayer.appendChild(el);
     }
@@ -493,10 +510,13 @@ export class MakhosBoard {
   }
 
   private playPendingSlide(): void {
+    const suppressed = this.suppressSlide;
+    this.suppressSlide = false;
     if (!this.animateNext) return;
     this.animateNext = false;
+    const ms = this.state.animationMs ?? 300;
     const last = this.state.lastMove;
-    if (!last || last.from === last.to) return;
+    if (suppressed || ms <= 0 || !last || last.from === last.to) return;
     const mover = this.piecesLayer.querySelector<HTMLElement>(`[data-square="${last.to}"]`);
     if (!mover) return;
     const start = squareToDisplayCell(last.from, this.state.orientation);
@@ -507,7 +527,7 @@ export class MakhosBoard {
     mover.style.top = `${start.displayRow * 12.5}%`;
     mover.style.zIndex = "6";
     void mover.offsetWidth;
-    mover.style.transition = "left 300ms ease-in-out, top 300ms ease-in-out";
+    mover.style.transition = `left ${ms}ms ease-in-out, top ${ms}ms ease-in-out`;
     mover.style.left = endLeft;
     mover.style.top = endTop;
   }

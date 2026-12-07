@@ -2028,3 +2028,34 @@ button {
     min-width: 82px;
   }
 }
+
+/* ==========================================================================
+   Extended settings popover (piece sets, animation, extra toggles)
+   ========================================================================== */
+
+.settings-popover {
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
+}
+
+.swatch-grid.is-pieces {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.swatch-grid:not(.is-pieces) {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.piece-preview {
+  display: flex;
+  width: 52px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+}
+
+.piece-preview .piece-svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}

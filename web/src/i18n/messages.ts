@@ -128,6 +128,20 @@ export interface Messages {
   boardBlue: string;
   boardGreen: string;
   boardWalnut: string;
+  boardPurple: string;
+  boardGrey: string;
+  pieceSetTitle: string;
+  pieceClassic: string;
+  pieceFlat: string;
+  pieceOutline: string;
+  soundToggle: string;
+  animationLabel: string;
+  animOff: string;
+  animFast: string;
+  animNormal: string;
+  animSlow: string;
+  highlightLastToggle: string;
+  legalMovesToggle: string;
   tabOpening: string;
   tabFenPdn: string;
   tabLobby: string;
@@ -315,6 +329,20 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardBlue: "Lichess Blue",
     boardGreen: "Tournament Green",
     boardWalnut: "Thai Walnut",
+    boardPurple: "Purple",
+    boardGrey: "Grey",
+    pieceSetTitle: "Piece set",
+    pieceClassic: "Classic",
+    pieceFlat: "Flat",
+    pieceOutline: "Outline",
+    soundToggle: "Sound effects",
+    animationLabel: "Move animation",
+    animOff: "Off",
+    animFast: "Fast",
+    animNormal: "Normal",
+    animSlow: "Slow",
+    highlightLastToggle: "Highlight last move",
+    legalMovesToggle: "Show legal moves",
     tabOpening: "Opening",
     tabFenPdn: "FEN & PDN",
     tabLobby: "Lobby",
@@ -522,6 +550,20 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardBlue: "ฟ้าคลาสสิก",
     boardGreen: "เขียวทัวร์นาเมนต์",
     boardWalnut: "ไม้วอลนัตไทย",
+    boardPurple: "ม่วง",
+    boardGrey: "เทา",
+    pieceSetTitle: "ชุดตัวหมาก",
+    pieceClassic: "คลาสสิก",
+    pieceFlat: "เรียบ",
+    pieceOutline: "เส้นขอบ",
+    soundToggle: "เสียงเอฟเฟกต์",
+    animationLabel: "แอนิเมชันการเดิน",
+    animOff: "ปิด",
+    animFast: "เร็ว",
+    animNormal: "ปกติ",
+    animSlow: "ช้า",
+    highlightLastToggle: "ไฮไลต์ตาที่เดินล่าสุด",
+    legalMovesToggle: "แสดงช่องที่เดินได้",
     tabOpening: "เปิดหมาก",
     tabFenPdn: "FEN & PDN",
     tabLobby: "ห้องเล่น",

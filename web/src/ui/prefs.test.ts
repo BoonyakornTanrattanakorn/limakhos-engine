@@ -46,10 +46,15 @@ describe("ui prefs", () => {
     expect(DEFAULT_UI_PREFS).toEqual({
       uiTheme: "dark",
       boardTheme: "brown",
+      pieceSet: "classic",
       showNumbers: true,
       showMainDiagonal: true,
       blackFirst: false,
       locale: "th",
+      sound: true,
+      animation: "normal",
+      highlightLastMove: true,
+      showLegalMoves: true,
     });
 
     expect(BOARD_THEMES).toEqual([
@@ -57,6 +62,8 @@ describe("ui prefs", () => {
       { id: "blue", lightHex: "#dee3e6", darkHex: "#8ca2ad" },
       { id: "green", lightHex: "#ffffdd", darkHex: "#86a666" },
       { id: "walnut", lightHex: "#d7b892", darkHex: "#7d5434" },
+      { id: "purple", lightHex: "#d9cfe3", darkHex: "#8a6fa6" },
+      { id: "grey", lightHex: "#dcdcdc", darkHex: "#8d8d8d" },
     ]);
   });
 
@@ -91,23 +98,37 @@ describe("ui prefs", () => {
     );
 
     expect(loadUiPrefs()).toEqual({
+      ...DEFAULT_UI_PREFS,
       uiTheme: "dark",
       boardTheme: "walnut",
       showNumbers: false,
-      showMainDiagonal: true,
-      blackFirst: false,
-      locale: "th",
     });
+  });
+
+  it("rejects unknown piece sets and animation speeds", () => {
+    localStorage.setItem(
+      LS_UI_PREFS_KEY,
+      JSON.stringify({ pieceSet: "gothic", animation: "warp", sound: "loud" }),
+    );
+    const loaded = loadUiPrefs();
+    expect(loaded.pieceSet).toBe("classic");
+    expect(loaded.animation).toBe("normal");
+    expect(loaded.sound).toBe(true);
   });
 
   it("persists and loads valid preferences roundtrip", () => {
     const custom: UiPrefs = {
       uiTheme: "light",
-      boardTheme: "green",
+      boardTheme: "purple",
+      pieceSet: "flat",
       showNumbers: false,
       showMainDiagonal: false,
       blackFirst: true,
       locale: "en",
+      sound: false,
+      animation: "slow",
+      highlightLastMove: false,
+      showLegalMoves: false,
     };
 
     saveUiPrefs(custom);
@@ -135,6 +156,7 @@ describe("ui prefs", () => {
     applyThemeAttributes({ uiTheme: "light", boardTheme: "blue" });
     expect(dataset.theme).toBe("light");
     expect(dataset.boardTheme).toBe("blue");
+    expect(dataset.pieceSet).toBe("classic");
 
     vi.stubGlobal("document", undefined);
     expect(() =>
