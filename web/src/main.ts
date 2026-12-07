@@ -2,11 +2,30 @@ import "./styles/app.css";
 import "./styles/board.css";
 import "./styles/review.css";
 import "./styles/puzzles.css";
+import "./styles/home.css";
 import {
   BLACK_FIRST_START_FEN,
   WHITE_FIRST_START_FEN,
   parseFenForDisplay,
 } from "./board/coords";
+import { MoveTree, renderMoveListHtml } from "./analysis/moveTree";
+import {
+  LOBBY_TIME_CONTROLS,
+  renderHomeHtml,
+  type HomeSide,
+  type HomeTab,
+  type OnlineStatus,
+} from "./home/lobby";
+import {
+  defaultHistory,
+  loadHistory,
+  ratingSeries,
+  recordGame,
+  removeGame,
+  saveHistory,
+  type GameHistory,
+} from "./profile/history";
+import { renderProfileHtml } from "./profile/page";
 import { MakhosBoard, type BoardArrow, type BoardBadge, type BoardState } from "./board/MakhosBoard";
 import {
   AnalysisCancelledError,
@@ -86,8 +105,8 @@ import {
 import { playSound, setSoundEnabled, unlockAudio } from "./ui/sound";
 import { renderPieceSvg } from "./board/pieces";
 
-type PlayMode = "analysis" | "ai" | "local" | "online" | "basics" | "puzzles" | "practice" | "trainer";
-type NavMenuGroup = "play" | "learn" | "tools";
+type PlayMode = "home" | "profile" | "analysis" | "ai" | "local" | "online" | "basics" | "puzzles" | "practice" | "trainer";
+type NavMenuGroup = "play" | "puzzles" | "learn" | "tools" | "community";
 type ToolMenuItem = "analysis" | "opening" | "import" | "review";
 
 interface TimeControlOption {
@@ -106,8 +125,10 @@ const TIME_CONTROLS: TimeControlOption[] = [
 
 const LS_TOKEN_KEY = "limakhos_auth_token";
 const LS_GUEST_KEY = "limakhos_guest_name";
+const LS_HOME_TAB_KEY = "limakhos_home_tab";
 const LS_STUDY_PROGRESS_KEY = "limakhos_study_progress_v1";
 const MAX_ANALYSIS_DEPTH = 48;
+const MAX_MULTI_PV = 5;
 
 /** Discrete time-limit steps for the analysis slider; 0 at the right end means unlimited (∞). */
 const ANALYSIS_TIME_STEPS_MS = [
@@ -178,6 +199,8 @@ function loadStudyProgress(): StudyProgress {
 }
 
 interface HistoryEntry {
+  /** Node id in the analysis move tree (assigned lazily; see `syncTree`). */
+  nodeId?: number;
   fen: string;
   hash: string;
   notation: string | null;
@@ -214,6 +237,19 @@ class LimakhosApp {
   private showNumbers = this.prefs.showNumbers;
   private showMainDiagonal = this.prefs.showMainDiagonal;
 
+  // Home lobby & local profile
+  private gameHistory: GameHistory = loadHistory();
+  private homeTab: HomeTab = "computer";
+  private homeTabChosen = false;
+  private homeLevel = 5;
+  private homeSide: HomeSide = "light";
+  private homeOnline: OnlineStatus = "checking";
+  private profileClearConfirming = false;
+  /** The current ai / local game was already written to the history. */
+  private gameRecorded = false;
+  /** The current game started from a custom position, so it is not rated. */
+  private gameCustomStart = false;
+
   // UI-only view states
   private settingsOpen = false;
   private openNavMenu: NavMenuGroup | null = null;
@@ -247,6 +283,8 @@ class LimakhosApp {
 
   private timeline: HistoryEntry[] = [];
   private cursor = 0;
+  /** Analysis-board move tree (main line + variations); `timeline` is its current line. */
+  private tree: MoveTree<HistoryEntry> | null = null;
   private currentSnapshot: PositionSnapshot | null = null;
   private displayPosition: { sideToMove: Color; pieces: PieceDto[] } =
     parseFenForDisplay(WHITE_FIRST_START_FEN);
@@ -263,6 +301,7 @@ class LimakhosApp {
   private resignConfirming = false;
   private resignConfirmTimer: number | null = null;
   private toastMessage = "";
+  private helpEl: HTMLElement | null = null;
 
   // Game Review state
   private reviewActive = false;
@@ -381,7 +420,19 @@ class LimakhosApp {
     const urlRoom = urlParams.get("room")?.trim();
     const urlMode = urlParams.get("mode")?.trim().toLowerCase();
     const urlPuzzle = urlParams.get("puzzle")?.trim();
-    if (urlPuzzle || urlMode === "trainer") {
+    try {
+      const storedTab = localStorage.getItem(LS_HOME_TAB_KEY);
+      if (storedTab === "pairing" || storedTab === "computer") {
+        this.homeTab = storedTab;
+        this.homeTabChosen = true;
+      }
+    } catch {
+      // Storage unavailable: keep the default lobby tab.
+    }
+    if (urlMode === "profile") {
+      this.mode = "profile";
+      this.analysisEnabled = false;
+    } else if (urlPuzzle || urlMode === "trainer") {
       this.mode = "trainer";
       this.analysisEnabled = false;
       this.trainerPendingId = urlPuzzle || null;
@@ -412,8 +463,16 @@ class LimakhosApp {
       if (this.prefs.blackFirst) {
         this.orientation = "dark";
       }
-    } else if (this.prefs.blackFirst) {
-      this.orientation = "dark";
+    } else if (urlMode === "home") {
+      this.mode = "home";
+      this.analysisEnabled = false;
+    } else {
+      // Like Lichess, the landing page is the lobby.
+      this.mode = "home";
+      this.analysisEnabled = false;
+      if (this.prefs.blackFirst) {
+        this.orientation = "dark";
+      }
     }
 
     this.seedInitialDisplayState();
@@ -532,6 +591,11 @@ class LimakhosApp {
   private async bootstrapActiveMode(): Promise<void> {
     this.initialBootCancelled = true;
     if (this.mode === "online") return;
+    if (this.mode === "home") {
+      void this.checkHomeOnline();
+      return;
+    }
+    if (this.mode === "profile") return;
     if (this.mode === "basics") {
       await this.loadBasicsStep(this.activeBasicsLessonIdx, this.activeBasicsStepIdx);
     } else if (this.mode === "puzzles") {
@@ -592,6 +656,10 @@ class LimakhosApp {
   private modeTitle(mode: PlayMode): string {
     const t = this.t();
     switch (mode) {
+      case "home":
+        return t.modeHome;
+      case "profile":
+        return t.modeProfile;
       case "analysis":
         return t.modeAnalysis;
       case "ai":
@@ -612,7 +680,7 @@ class LimakhosApp {
   }
 
   private modeIcon(mode: PlayMode): string {
-    return ICONS[mode];
+    return mode === "profile" ? ICONS.user : ICONS[mode];
   }
 
   private shouldShowEvalBar(): boolean {
@@ -734,6 +802,10 @@ class LimakhosApp {
     this.renderShell();
     if (nextMode === "online") {
       void this.refreshOnlineLobby();
+    } else if (nextMode === "home") {
+      void this.checkHomeOnline();
+    } else if (nextMode === "profile") {
+      // Static page: nothing to boot.
     } else if (nextMode === "basics") {
       void this.loadBasicsStep(this.activeBasicsLessonIdx, this.activeBasicsStepIdx);
     } else if (nextMode === "puzzles") {
@@ -770,121 +842,80 @@ class LimakhosApp {
       slow: t.animSlow,
     };
 
-    const isPlayGroup = this.mode === "ai" || this.mode === "online" || this.mode === "local";
-    const isLearnGroup =
-      this.mode === "basics" ||
-      this.mode === "practice" ||
-      this.mode === "puzzles" ||
-      this.mode === "trainer";
-    const isToolsGroup = this.mode === "analysis";
-
-    const navHtml = `
-      <div class="nav-group ${this.openNavMenu === "play" ? "is-open" : ""}" data-nav-group="play">
+    const isToolMode = this.mode === "analysis";
+    const navItem = (attr: string, icon: string, label: string, active: boolean) => `
+          <button type="button" role="menuitem" class="nav-dropdown-item ${active ? "is-active" : ""}" ${attr}>
+            ${icon}
+            <span>${escapeHtml(label)}</span>
+          </button>`;
+    const navGroup = (
+      group: NavMenuGroup,
+      icon: string,
+      label: string,
+      active: boolean,
+      items: string[],
+    ) => `
+      <div class="nav-group ${this.openNavMenu === group ? "is-open" : ""}" data-nav-group="${group}">
         <button
           type="button"
-          class="site-nav-btn ${isPlayGroup ? "is-active" : ""}"
-          data-nav-trigger="play"
-          aria-expanded="${this.openNavMenu === "play"}"
+          class="site-nav-btn ${active ? "is-active" : ""}"
+          data-nav-trigger="${group}"
+          aria-expanded="${this.openNavMenu === group}"
           aria-haspopup="true"
         >
-          ${ICONS.play}
-          <span>${escapeHtml(t.navPlay)}</span>
+          ${icon}
+          <span>${escapeHtml(label)}</span>
           ${ICONS.chevronDown}
         </button>
-        <div class="nav-dropdown" role="menu">
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "ai" ? "is-active" : ""}" data-nav-mode="ai">
-            ${ICONS.ai}
-            <span>${escapeHtml(t.modeAi)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "online" ? "is-active" : ""}" data-nav-mode="online">
-            ${ICONS.online}
-            <span>${escapeHtml(t.modeOnline)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "local" ? "is-active" : ""}" data-nav-mode="local">
-            ${ICONS.local}
-            <span>${escapeHtml(t.modeLocal)}</span>
-          </button>
-        </div>
-      </div>
+        <div class="nav-dropdown" role="menu">${items.join("")}</div>
+      </div>`;
 
-      <div class="nav-group ${this.openNavMenu === "learn" ? "is-open" : ""}" data-nav-group="learn">
-        <button
-          type="button"
-          class="site-nav-btn ${isLearnGroup ? "is-active" : ""}"
-          data-nav-trigger="learn"
-          aria-expanded="${this.openNavMenu === "learn"}"
-          aria-haspopup="true"
-        >
-          ${ICONS.basics}
-          <span>${escapeHtml(t.navLearn)}</span>
-          ${ICONS.chevronDown}
-        </button>
-        <div class="nav-dropdown" role="menu">
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "basics" ? "is-active" : ""}" data-nav-mode="basics">
-            ${ICONS.basics}
-            <span>${escapeHtml(t.modeBasics)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "practice" ? "is-active" : ""}" data-nav-mode="practice">
-            ${ICONS.practice}
-            <span>${escapeHtml(t.modePractice)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "trainer" ? "is-active" : ""}" data-nav-mode="trainer">
-            ${ICONS.trainer}
-            <span>${escapeHtml(t.modeTrainer)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.mode === "puzzles" ? "is-active" : ""}" data-nav-mode="puzzles">
-            ${ICONS.puzzles}
-            <span>${escapeHtml(t.modePuzzles)}</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="nav-group ${this.openNavMenu === "tools" ? "is-open" : ""}" data-nav-group="tools">
-        <button
-          type="button"
-          class="site-nav-btn ${isToolsGroup ? "is-active" : ""}"
-          data-nav-trigger="tools"
-          aria-expanded="${this.openNavMenu === "tools"}"
-          aria-haspopup="true"
-        >
-          ${ICONS.tools}
-          <span>${escapeHtml(t.navTools)}</span>
-          ${ICONS.chevronDown}
-        </button>
-        <div class="nav-dropdown" role="menu">
-          <button type="button" role="menuitem" class="nav-dropdown-item ${isToolsGroup && this.activeToolItem === "analysis" ? "is-active" : ""}" data-nav-tool="analysis">
-            ${ICONS.analysis}
-            <span>${escapeHtml(t.toolAnalysisBoard)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${isToolsGroup && this.activeToolItem === "opening" ? "is-active" : ""}" data-nav-tool="opening">
-            ${ICONS.book}
-            <span>${escapeHtml(t.toolOpeningExplorer)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${isToolsGroup && this.activeToolItem === "import" ? "is-active" : ""}" data-nav-tool="import">
-            ${ICONS.import}
-            <span>${escapeHtml(t.toolImportGame)}</span>
-          </button>
-          <button type="button" role="menuitem" class="nav-dropdown-item ${this.reviewActive ? "is-active" : ""}" data-nav-tool="review">
-            ${ICONS.review}
-            <span>${escapeHtml(t.reviewToolItem)}</span>
-          </button>
-        </div>
-      </div>
-    `;
+    const navHtml = [
+      navGroup(
+        "play",
+        ICONS.play,
+        t.navPlay,
+        this.mode === "home" || this.mode === "ai" || this.mode === "online" || this.mode === "local",
+        [
+          navItem('data-nav-mode="home"', ICONS.home, t.modeHome, this.mode === "home"),
+          navItem('data-nav-mode="ai"', ICONS.ai, t.modeAi, this.mode === "ai"),
+          navItem('data-nav-mode="online"', ICONS.online, t.modeOnline, this.mode === "online"),
+          navItem('data-nav-mode="local"', ICONS.local, t.modeLocal, this.mode === "local"),
+        ],
+      ),
+      navGroup("puzzles", ICONS.puzzles, t.navPuzzles, this.mode === "trainer" || this.mode === "puzzles", [
+        navItem('data-nav-mode="trainer"', ICONS.trainer, t.modeTrainer, this.mode === "trainer"),
+        navItem('data-nav-mode="puzzles"', ICONS.puzzles, t.modePuzzles, this.mode === "puzzles"),
+      ]),
+      navGroup("learn", ICONS.basics, t.navLearn, this.mode === "basics" || this.mode === "practice", [
+        navItem('data-nav-mode="basics"', ICONS.basics, t.modeBasics, this.mode === "basics"),
+        navItem('data-nav-mode="practice"', ICONS.practice, t.modePractice, this.mode === "practice"),
+      ]),
+      navGroup("tools", ICONS.tools, t.navTools, isToolMode, [
+        navItem('data-nav-tool="analysis"', ICONS.analysis, t.toolAnalysisBoard, isToolMode && this.activeToolItem === "analysis"),
+        navItem('data-nav-tool="opening"', ICONS.book, t.toolOpeningExplorer, isToolMode && this.activeToolItem === "opening"),
+        navItem('data-nav-tool="import"', ICONS.import, t.toolImportGame, isToolMode && this.activeToolItem === "import"),
+        navItem('data-nav-tool="review"', ICONS.review, t.reviewToolItem, this.reviewActive),
+      ]),
+      navGroup("community", ICONS.user, t.navCommunity, this.mode === "profile", [
+        navItem('data-nav-mode="profile"', ICONS.user, t.modeProfile, this.mode === "profile"),
+        navItem('data-nav-action="leaderboard"', ICONS.trophy, t.modeLeaderboard, false),
+      ]),
+    ].join("");
 
     const leftModeHtml = this.renderLeftModeHtml();
     const showEval = this.shouldShowEvalBar();
     const showOpeningTab = this.mode === "analysis";
     const activeUnderboard = showOpeningTab ? this.underboardTab : "fen";
 
-    this.root.innerHTML = `
+    const headerHtml = `
       <header class="site-header">
         <div class="site-header-inner">
-          <div class="site-brand" aria-label="${t.appTitle}">
+          <button type="button" class="site-brand" aria-label="${t.appTitle}" data-nav-mode="home">
             ${ICONS.logo}
             <span class="site-brand-title">limakhos</span>
             <span class="site-brand-sub">8</span>
-          </div>
+          </button>
 
           <nav class="site-nav" aria-label="Modes">
             ${navHtml}
@@ -899,6 +930,10 @@ class LimakhosApp {
                   ? `<span class="user-chip-rating">${Math.round(this.authUser.rating)}</span>`
                   : ""
               }
+            </button>
+
+            <button type="button" class="icon-btn" id="btn-help" title="${escapeHtml(t.keyboardShortcuts)} (?)" aria-label="${escapeHtml(t.keyboardShortcuts)}">
+              ${ICONS.keyboard}
             </button>
 
             <button type="button" class="locale-btn" id="btn-locale" title="Language">
@@ -1065,8 +1100,9 @@ class LimakhosApp {
             </div>
           </div>
         </div>
-      </header>
+      </header>`;
 
+    const boardMainHtml = `
       <main class="lichess-main">
         <aside class="col-left">
           <div class="li-box">
@@ -1183,6 +1219,8 @@ class LimakhosApp {
       </main>
     `;
 
+    this.root.innerHTML = headerHtml + this.pageMainHtml(boardMainHtml);
+
     this.settingsWrapEl = this.root.querySelector("#settings-wrap");
     this.settingsPopoverEl = this.root.querySelector("#settings-popover");
     this.settingsBtnEl = this.root.querySelector("#btn-settings");
@@ -1204,6 +1242,12 @@ class LimakhosApp {
     this.movesPanelEl = this.root.querySelector("#moves-card")!;
     this.ioTextarea = this.root.querySelector("#io-text")!;
     this.toastEl = this.root.querySelector("#toast-msg")!;
+
+    if (this.mode === "home" || this.mode === "profile") {
+      this.mountPageMode();
+      this.bindControls();
+      return;
+    }
 
     if (this.board) this.board.destroy();
     this.board = new MakhosBoard(
@@ -1235,6 +1279,242 @@ class LimakhosApp {
 
     this.bindControls();
     this.refreshPanels();
+  }
+
+  /** Home lobby and profile are static pages: no board shell, no engine. */
+  private isPageMode(): boolean {
+    return this.mode === "home" || this.mode === "profile";
+  }
+
+  private pageMainHtml(boardMainHtml: string): string {
+    if (this.mode === "home") {
+      const progress = this.studyProgress;
+      const lessonsTotal = BASICS_LESSONS.reduce((n, l) => n + l.steps.length, 0);
+      const lessonsDone = BASICS_LESSONS.reduce(
+        (n, l) => n + l.steps.filter((st) => progress.completedBasics.includes(st.id)).length,
+        0,
+      );
+      return renderHomeHtml(
+        {
+          t: this.t(),
+          tab: this.homeTab,
+          onlineStatus: this.homeOnline,
+          level: this.homeLevel,
+          side: this.homeSide,
+          puzzleRating: this.trainerProfile.rating,
+          puzzlesPlayed: this.trainerProfile.played,
+          lessonsDone,
+          lessonsTotal,
+          localRating: this.gameHistory.rating,
+          recent: [...this.gameHistory.games].reverse().slice(0, 5),
+          escape: escapeHtml,
+        },
+        this.locale,
+      );
+    }
+    if (this.mode === "profile") {
+      // Puzzle rating over time, rebuilt backwards from the current rating and the stored deltas.
+      const puzzleSeries: Array<{ ts: number; rating: number }> = [];
+      let rating = this.trainerProfile.rating;
+      const rated = this.trainerProfile.history.filter((h) => h.delta !== 0);
+      for (let i = rated.length - 1; i >= 0; i--) {
+        puzzleSeries.unshift({ ts: rated[i].ts, rating });
+        rating -= rated[i].delta;
+      }
+      if (rated.length > 0) puzzleSeries.unshift({ ts: rated[0].ts - 1, rating });
+      return renderProfileHtml({
+        t: this.t(),
+        locale: this.locale,
+        history: this.gameHistory,
+        ratingSeries: ratingSeries(this.gameHistory),
+        puzzleRating: this.trainerProfile.rating,
+        puzzlesPlayed: this.trainerProfile.played,
+        puzzleSeries,
+        clearConfirming: this.profileClearConfirming,
+        escape: escapeHtml,
+      });
+    }
+    return boardMainHtml;
+  }
+
+  /** Mount the decorative start-position board on the home page (or a detached board for the profile). */
+  private mountPageMode(): void {
+    if (this.board) this.board.destroy();
+    const mount = this.root.querySelector<HTMLElement>("#home-board") ?? document.createElement("div");
+    this.lastShown = null;
+    this.board = new MakhosBoard(
+      mount,
+      {
+        pieces: parseFenForDisplay(WHITE_FIRST_START_FEN).pieces,
+        legalMoves: [],
+        hasCapture: false,
+        orientation: "light",
+        showNumbers: false,
+        showMainDiagonal: this.showMainDiagonal,
+        interactive: false,
+        lastMove: null,
+        arrows: [],
+        badge: null,
+        ...this.boardViewPrefs(),
+      },
+      () => undefined,
+    );
+  }
+
+  /** Probe the game server once so the quick-pairing tab can say whether it is available. */
+  private async checkHomeOnline(): Promise<void> {
+    if (this.homeOnline !== "checking") return;
+    try {
+      await this.online.health();
+      this.homeOnline = "online";
+      if (!this.homeTabChosen) this.homeTab = "pairing";
+    } catch {
+      this.homeOnline = "offline";
+    }
+    if (this.mode === "home") this.renderShell();
+  }
+
+  private bindPageControls(): void {
+    this.root.querySelectorAll<HTMLButtonElement>("[data-home-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.homeTab as HomeTab;
+        this.setHomeTab(tab);
+      });
+    });
+    this.root.querySelector("[data-home-tab-cta]")?.addEventListener("click", () => {
+      this.setHomeTab("computer");
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-home-side]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.homeSide = btn.dataset.homeSide as HomeSide;
+        this.renderShell();
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-home-level]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const level = Number(btn.dataset.homeLevel);
+        if (Number.isFinite(level)) {
+          this.homeLevel = level;
+          this.renderShell();
+        }
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-home-tc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tcId = btn.dataset.homeTc;
+        if (!tcId) return;
+        if (this.homeTab === "pairing") {
+          void this.startQuickPairing(tcId);
+        } else {
+          this.startComputerGame(tcId);
+        }
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-analyze-game]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.analyzeStoredGame(btn.dataset.analyzeGame ?? "");
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-delete-game]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.gameHistory = removeGame(this.gameHistory, btn.dataset.deleteGame ?? "");
+        saveHistory(this.gameHistory);
+        this.renderShell();
+      });
+    });
+    this.root.querySelector("#btn-clear-history")?.addEventListener("click", () => {
+      if (!this.profileClearConfirming) {
+        this.profileClearConfirming = true;
+        this.renderShell();
+        window.setTimeout(() => {
+          if (this.profileClearConfirming) {
+            this.profileClearConfirming = false;
+            if (this.mode === "profile") this.renderShell();
+          }
+        }, 3500);
+        return;
+      }
+      this.profileClearConfirming = false;
+      this.gameHistory = defaultHistory();
+      saveHistory(this.gameHistory);
+      this.renderShell();
+    });
+  }
+
+  private setHomeTab(tab: HomeTab): void {
+    if (tab !== "pairing" && tab !== "computer") return;
+    this.homeTab = tab;
+    this.homeTabChosen = true;
+    try {
+      localStorage.setItem(LS_HOME_TAB_KEY, tab);
+    } catch {
+      // Remembering the tab is optional.
+    }
+    this.renderShell();
+  }
+
+  private startComputerGame(tcId: string): void {
+    const side: Color =
+      this.homeSide === "random" ? (Math.random() < 0.5 ? "light" : "dark") : this.homeSide;
+    this.timeControlId = tcId;
+    this.aiLevel = this.homeLevel;
+    this.humanColor = side;
+    this.switchMode("ai");
+  }
+
+  private async startQuickPairing(tcId: string): Promise<void> {
+    this.onlineTimeControl = tcId;
+    this.switchMode("online");
+    await this.startOnlineRoom("matchmake", tcId);
+  }
+
+  /** Load a stored game into the analysis board. */
+  private async analyzeStoredGame(id: string): Promise<void> {
+    const game = this.gameHistory.games.find((g) => g.id === id);
+    if (!game) return;
+    this.openNavMenu = null;
+    const ok = await this.importPdnText(game.pdn, true);
+    if (!ok) this.showToast(this.t().profileNoGames);
+  }
+
+  /** Write a just-finished vs-computer / two-player game to the local history. */
+  private async recordFinishedGame(): Promise<void> {
+    if (this.gameRecorded) return;
+    if (this.mode !== "ai" && this.mode !== "local") return;
+    const outcome = this.effectiveOutcome();
+    if (outcome.type === "ongoing" || this.timeline.length < 2) return;
+    this.gameRecorded = true;
+    const mode = this.mode;
+    const t = this.t();
+    try {
+      const moves = this.timeline.slice(1).map((e) => e.notation ?? "").filter(Boolean);
+      const pdn = await this.engine.exportPdn({
+        initialFen: this.timeline[0]?.fen,
+        moves,
+        event: "Limakhos Local Session",
+        lightPlayer: mode === "ai" && this.humanColor === "dark" ? `AI L${this.aiLevel}` : "Light",
+        darkPlayer: mode === "ai" && this.humanColor === "light" ? `AI L${this.aiLevel}` : "Dark",
+      });
+      const { history, record } = recordGame(this.gameHistory, {
+        mode,
+        aiLevel: mode === "ai" ? this.aiLevel : null,
+        humanColor: mode === "ai" ? this.humanColor : null,
+        timeControl: this.timeControlId,
+        winner: outcome.type === "win" ? outcome.winner : null,
+        reason: outcome.type === "win" ? outcome.reason : outcome.reason,
+        plies: moves.length,
+        pdn,
+        rated: !this.gameCustomStart,
+      });
+      this.gameHistory = history;
+      saveHistory(history);
+      if (record.ratingBefore !== null && record.ratingAfter !== null) {
+        const delta = record.ratingAfter - record.ratingBefore;
+        this.showToast(`${t.profileRating}: ${record.ratingAfter} (${delta >= 0 ? "+" : ""}${delta})`);
+      }
+    } catch {
+      // The game simply is not stored; nothing else depends on it.
+    }
   }
 
   private renderLeftModeHtml(): string {
@@ -1296,7 +1576,10 @@ class LimakhosApp {
             <div class="field">
               <span class="field-label">${t.timeControl}</span>
               <div class="segmented-group" id="tc-group">
-                ${TIME_CONTROLS.map(
+                ${(TIME_CONTROLS.some((c) => c.id === this.timeControlId)
+                  ? TIME_CONTROLS
+                  : [...TIME_CONTROLS, this.activeTimeControl()]
+                ).map(
                   (tc) => `
                     <button type="button" class="seg-btn ${this.timeControlId === tc.id ? "is-active" : ""}" data-tc="${tc.id}">
                       ${escapeHtml(tc.label)}
@@ -1489,9 +1772,19 @@ class LimakhosApp {
       });
     });
 
+    this.root.querySelector('[data-nav-action="leaderboard"]')?.addEventListener("click", () => {
+      this.onlineSubTab = "leaderboard";
+      this.switchMode("online");
+      this.renderOnlinePanel();
+    });
+
+    this.bindPageControls();
+
     this.userChipEl?.addEventListener("click", () => {
       this.switchMode("online");
     });
+
+    this.root.querySelector("#btn-help")?.addEventListener("click", () => this.toggleHelp());
 
     this.root.querySelector("#btn-locale")?.addEventListener("click", () => {
       const nextLocale: Locale = this.locale === "th" ? "en" : "th";
@@ -1746,6 +2039,7 @@ class LimakhosApp {
 
   private async importPdnText(pdn: string, switchToAnalysis = false): Promise<boolean> {
     this.clearResignConfirm(false);
+    this.gameRecorded = true;
     try {
       const res = await this.engine.importPdn(pdn);
       this.resetReviewState();
@@ -1785,6 +2079,8 @@ class LimakhosApp {
     this.aiThinking = false;
     this.lastAnalysis = null;
     this.lastAnalysisMs = 0;
+    this.gameRecorded = false;
+    this.gameCustomStart = Boolean(customFen);
     void this.engine.clearCache();
 
     const effectiveFen =
@@ -1825,7 +2121,11 @@ class LimakhosApp {
   }
 
   private activeTimeControl(): TimeControlOption {
-    return TIME_CONTROLS.find((c) => c.id === this.timeControlId) ?? TIME_CONTROLS[0];
+    return (
+      TIME_CONTROLS.find((c) => c.id === this.timeControlId) ??
+      LOBBY_TIME_CONTROLS.find((c) => c.id === this.timeControlId) ??
+      TIME_CONTROLS[0]
+    );
   }
 
   private effectiveOutcome(): GameOutcome {
@@ -1922,17 +2222,27 @@ class LimakhosApp {
       return;
     }
 
-    if (this.cursor < this.timeline.length - 1) {
-      this.timeline = this.timeline.slice(0, this.cursor + 1);
-    }
-
-    this.timeline.push({
+    const newEntry: HistoryEntry = {
       fen: res.snapshot.fen,
       hash: res.snapshot.hash,
       notation: res.notation,
       lastMove: { from: res.applied.from, to: res.applied.to, path: res.applied.path },
-    });
-    this.cursor = this.timeline.length - 1;
+    };
+    const tree = this.syncTree();
+    const parentId = this.timeline[this.cursor]?.nodeId;
+    if (tree && parentId !== undefined && tree.has(parentId)) {
+      // Analysis board: keep the old continuation as a variation instead of discarding it.
+      const { id, created } = tree.addChild(parentId, newEntry);
+      if (created) newEntry.nodeId = id;
+      this.timeline = tree.lineThrough(id).map((nid) => tree.node(nid)!.entry);
+      this.cursor = tree.pathTo(id).length - 1;
+    } else {
+      if (this.cursor < this.timeline.length - 1) {
+        this.timeline = this.timeline.slice(0, this.cursor + 1);
+      }
+      this.timeline.push(newEntry);
+      this.cursor = this.timeline.length - 1;
+    }
     this.currentSnapshot = res.snapshot;
     this.lastAnalysis = null;
     this.lastAnalysisMs = 0;
@@ -2293,11 +2603,76 @@ class LimakhosApp {
     }
   }
 
+  /**
+   * Keep the move tree in step with `timeline`: if the timeline was replaced wholesale
+   * (new game, imported PDN, opening line...) the tree is rebuilt as a single line.
+   * Only the analysis board uses variations; other modes get `null`.
+   */
+  private syncTree(): MoveTree<HistoryEntry> | null {
+    if (this.mode !== "analysis") {
+      this.tree = null;
+      return null;
+    }
+    const tl = this.timeline;
+    let tree = this.tree;
+    let valid = tree !== null && tl.length > 0 && tl[0].nodeId === tree.rootId;
+    if (valid && tree) {
+      for (let i = 0; i < tl.length && valid; i++) {
+        const id = tl[i].nodeId;
+        const node = id === undefined ? undefined : tree.node(id);
+        valid =
+          node !== undefined &&
+          node.entry === tl[i] &&
+          (i === 0 || node.parent === tl[i - 1].nodeId);
+      }
+    }
+    if (valid) return tree;
+    if (tl.length === 0) return null;
+    const built = MoveTree.fromLine(tl);
+    tl.forEach((entry, i) => {
+      entry.nodeId = built.ids[i];
+    });
+    tree = built.tree;
+    this.tree = tree;
+    return tree;
+  }
+
+  /** Show `nodeId` on the board; the line continues along its main continuation. */
+  private async selectTreeNode(nodeId: number): Promise<void> {
+    const tree = this.syncTree();
+    if (!tree || !tree.has(nodeId)) return;
+    this.timeline = tree.lineThrough(nodeId).map((nid) => tree.node(nid)!.entry);
+    this.cursor = tree.pathTo(nodeId).length - 1;
+    await this.inspectCursor();
+  }
+
+  /** Delete the shown move (and everything after it) from the analysis tree. */
+  private async deleteCurrentNode(): Promise<void> {
+    const tree = this.syncTree();
+    const id = this.timeline[this.cursor]?.nodeId;
+    if (!tree || id === undefined || this.cursor === 0) return;
+    const parentId = tree.remove(id);
+    if (parentId === null) return;
+    await this.selectTreeNode(parentId);
+  }
+
+  private async promoteCurrentNode(): Promise<void> {
+    const tree = this.syncTree();
+    const id = this.timeline[this.cursor]?.nodeId;
+    if (!tree || id === undefined) return;
+    tree.promote(id);
+    await this.selectTreeNode(id);
+  }
+
   private async handleUndo(): Promise<void> {
     if (!this.canUndoNow()) {
       return;
     }
     this.clearResignConfirm(false);
+    if (this.mode === "analysis") {
+      await this.deleteCurrentNode();
+      return;
+    }
     const steps = (this.mode === "ai" || this.mode === "practice") && this.cursor >= 2 ? 2 : 1;
     this.timeline = this.timeline.slice(0, this.cursor - steps + 1);
     this.cursor = this.timeline.length - 1;
@@ -2349,6 +2724,10 @@ class LimakhosApp {
         this.clearResignConfirm();
         handled = true;
       }
+      if (this.helpEl) {
+        this.toggleHelp(false);
+        handled = true;
+      }
       if (this.openNavMenu !== null) {
         this.openNavMenu = null;
         this.navOpenedByHover = false;
@@ -2369,24 +2748,103 @@ class LimakhosApp {
     ) {
       return;
     }
-    if (ev.key === "ArrowLeft" && this.cursor > 0) {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (this.mode === "home") {
+      if (ev.key === "?") this.toggleHelp();
+      return;
+    }
+    const last = this.timeline.length - 1;
+    if (ev.key === "?") {
+      this.toggleHelp();
+    } else if (ev.key === "ArrowLeft" && this.cursor > 0) {
+      ev.preventDefault();
       this.cursor -= 1;
       void this.inspectCursor();
-    } else if (ev.key === "ArrowRight" && this.cursor < this.timeline.length - 1) {
+    } else if (ev.key === "ArrowRight" && this.cursor < last) {
+      ev.preventDefault();
       this.cursor += 1;
       void this.inspectCursor();
-    } else if (ev.key === "Home" && this.cursor !== 0) {
+    } else if ((ev.key === "Home" || ev.key === "ArrowUp") && this.cursor !== 0) {
+      ev.preventDefault();
       this.cursor = 0;
       void this.inspectCursor();
-    } else if (ev.key === "End" && this.cursor !== this.timeline.length - 1) {
-      this.cursor = this.timeline.length - 1;
+    } else if ((ev.key === "End" || ev.key === "ArrowDown") && this.cursor !== last) {
+      ev.preventDefault();
+      this.cursor = last;
       void this.inspectCursor();
     } else if (ev.key.toLowerCase() === "f") {
       this.orientation = this.orientation === "light" ? "dark" : "light";
       this.syncBoard();
       this.renderPlayerBars();
       this.renderEvalBar();
+    } else if (ev.key.toLowerCase() === "l" && this.mode === "analysis" && !this.reviewActive) {
+      this.analysisPanelEl?.querySelector<HTMLButtonElement>("#btn-toggle-engine")?.click();
+    } else if (
+      ev.key === " " &&
+      !(ev.target instanceof HTMLButtonElement) &&
+      this.mode === "analysis" &&
+      this.analysisEnabled &&
+      this.canHumanMoveNow()
+    ) {
+      const best = this.lastAnalysis?.lines[0]?.pv_notations[0];
+      if (best) {
+        ev.preventDefault();
+        void this.commitNotation(best);
+      }
     }
+  }
+
+  private toggleHelp(force?: boolean): void {
+    const open = force ?? !this.helpEl;
+    if (!open) {
+      this.helpEl?.remove();
+      this.helpEl = null;
+      return;
+    }
+    if (this.helpEl) return;
+    const t = this.t();
+    const rows: Array<[string, string]> = [
+      ["← →", t.kbdStep],
+      ["↑ ↓ / Home End", t.kbdJump],
+      ["F", t.kbdFlip],
+      ["Space", t.kbdBest],
+      ["L", t.kbdEngine],
+      ["?", t.kbdHelp],
+    ];
+    const el = document.createElement("div");
+    el.className = "kbd-overlay";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-modal", "true");
+    el.setAttribute("aria-label", t.kbdTitle);
+    el.innerHTML = `
+      <div class="kbd-dialog li-box">
+        <div class="li-box-header">
+          <h2 class="li-box-title">${ICONS.keyboard} <span>${escapeHtml(t.kbdTitle)}</span></h2>
+          <button type="button" class="icon-btn" id="btn-kbd-close" aria-label="${escapeHtml(t.kbdClose)}">×</button>
+        </div>
+        <div class="li-box-body">
+          <table class="kbd-table">
+            ${rows
+              .map(
+                ([keys, desc]) =>
+                  `<tr><td>${keys
+                    .split(" ")
+                    .map((k) => (k === "/" ? "/" : `<kbd>${escapeHtml(k)}</kbd>`))
+                    .join(" ")}</td><td>${escapeHtml(desc)}</td></tr>`,
+              )
+              .join("")}
+          </table>
+          <p class="kbd-note">${escapeHtml(t.kbdDraw)}</p>
+        </div>
+      </div>
+    `;
+    el.addEventListener("click", (ev) => {
+      if (ev.target === el || (ev.target instanceof Element && ev.target.closest("#btn-kbd-close"))) {
+        this.toggleHelp(false);
+      }
+    });
+    document.body.appendChild(el);
+    this.helpEl = el;
   }
 
   private startClock(): void {
@@ -2830,6 +3288,7 @@ class LimakhosApp {
   }
 
   private refreshPanels(): void {
+    if (this.isPageMode()) return;
     this.renderPlayerBars();
     this.renderStatusBanner();
     if (this.mode === "online") {
@@ -2849,9 +3308,11 @@ class LimakhosApp {
     this.renderOpeningPanel();
     this.renderMovesPanel();
     this.syncActionButtons();
+    void this.recordFinishedGame();
   }
 
   private renderPlayerBars(): void {
+    if (this.isPageMode()) return;
     const t = this.t();
     const topColor: Color = this.orientation === "light" ? "dark" : "light";
     const bottomColor: Color = this.orientation;
@@ -2931,6 +3392,7 @@ class LimakhosApp {
   }
 
   private renderStatusBanner(): void {
+    if (this.isPageMode()) return;
     const t = this.t();
     const snap = this.currentSnapshot;
     const outcome = this.effectiveOutcome();
@@ -3369,6 +3831,7 @@ class LimakhosApp {
   }
 
   private renderEvalBar(): void {
+    if (this.isPageMode()) return;
     const showEval = this.shouldShowEvalBar();
     this.boardStageEl.classList.toggle("no-eval", !showEval);
 
@@ -3414,6 +3877,7 @@ class LimakhosApp {
   }
 
   private renderAnalysisPanel(): void {
+    if (this.isPageMode()) return;
     if (
       this.reviewActive ||
       (this.mode === "online" && this.onlineState?.status === "active") ||
@@ -3455,6 +3919,11 @@ class LimakhosApp {
         <div class="engine-stats" id="engine-stats-slot"></div>
         <div class="engine-controls" id="engine-controls-slot">
           <div class="engine-slider-row">
+            <label for="inp-multipv">${escapeHtml(t.multiPvLabel)}</label>
+            <input id="inp-multipv" type="range" class="li-slider" min="1" max="${MAX_MULTI_PV}" step="1" value="${this.analysisMultiPv}" />
+            <span class="engine-slider-val" id="val-multipv">${this.analysisMultiPv}</span>
+          </div>
+          <div class="engine-slider-row">
             <label for="inp-threads">${escapeHtml(t.maxThreads)}</label>
             <input id="inp-threads" type="range" class="li-slider" min="1" max="${maxHw}" step="1" value="${this.analysisThreads}" />
             <span class="engine-slider-val" id="val-threads">${this.analysisThreads}</span>
@@ -3480,6 +3949,14 @@ class LimakhosApp {
             <span class="pv-line"></span>
           </button>
           <button type="button" class="pv-row" data-pv-slot="2" hidden>
+            <span class="pv-score"></span>
+            <span class="pv-line"></span>
+          </button>
+          <button type="button" class="pv-row" data-pv-slot="3" hidden>
+            <span class="pv-score"></span>
+            <span class="pv-line"></span>
+          </button>
+          <button type="button" class="pv-row" data-pv-slot="4" hidden>
             <span class="pv-score"></span>
             <span class="pv-line"></span>
           </button>
@@ -3554,6 +4031,26 @@ class LimakhosApp {
         }
       });
 
+      const multiPvInput = this.analysisPanelEl.querySelector<HTMLInputElement>("#inp-multipv");
+      const multiPvVal = this.analysisPanelEl.querySelector<HTMLElement>("#val-multipv");
+      const readMultiPv = () =>
+        Math.max(1, Math.min(MAX_MULTI_PV, Math.round(Number(multiPvInput?.value) || 1)));
+      multiPvInput?.addEventListener("input", () => {
+        if (multiPvVal) multiPvVal.textContent = String(readMultiPv());
+      });
+      multiPvInput?.addEventListener("change", () => {
+        const val = readMultiPv();
+        if (multiPvVal) multiPvVal.textContent = String(val);
+        if (val === this.analysisMultiPv) return;
+        this.analysisMultiPv = val;
+        this.lastAnalysis = null;
+        this.lastAnalysisCanResume = false;
+        this.renderAnalysisPanel();
+        if (this.analysisEnabled) {
+          void this.triggerAnalysisIfEnabled();
+        }
+      });
+
       const timeInput = this.analysisPanelEl.querySelector<HTMLInputElement>("#inp-time-ms");
       const timeVal = this.analysisPanelEl.querySelector<HTMLElement>("#val-time-ms");
       const readSliderTime = () => {
@@ -3601,10 +4098,14 @@ class LimakhosApp {
       });
 
       this.analysisPanelEl.querySelectorAll<HTMLButtonElement>("[data-pv-slot]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const tok = btn.dataset.pvMove;
-          if (tok && this.canHumanMoveNow()) {
-            void this.commitNotation(tok);
+        btn.addEventListener("click", (ev) => {
+          // Clicking move N of a line plays moves 1..N, like Lichess.
+          const slot = Number(btn.dataset.pvSlot);
+          const moveEl = ev.target instanceof Element ? ev.target.closest<HTMLElement>("[data-pv-i]") : null;
+          const upTo = moveEl ? Number(moveEl.dataset.pvI) : 0;
+          const line = this.lastAnalysis?.lines[slot];
+          if (line && this.canHumanMoveNow()) {
+            void this.playPrincipalVariation(line.pv_notations.slice(0, upTo + 1));
           }
         });
       });
@@ -3686,12 +4187,12 @@ class LimakhosApp {
         const placeholderEl = pvListEl.querySelector<HTMLElement>("#pv-placeholder");
         if (res && snap && res.lines.length > 0) {
           if (placeholderEl) placeholderEl.hidden = true;
-          const lines = res.lines.slice(0, 3);
+          const lines = res.lines.slice(0, this.analysisMultiPv);
           rows.forEach((btn, idx) => {
             const line = lines[idx];
             const scoreEl = btn.querySelector<HTMLElement>(".pv-score");
             const lineEl = btn.querySelector<HTMLElement>(".pv-line");
-            btn.hidden = false;
+            btn.hidden = idx >= this.analysisMultiPv;
             if (line) {
               const badge = formatEvalLight(line.score_light_cp, line.mate_in, snap.side_to_move);
               const scoreCls = line.score_light_cp >= 0 ? "is-light" : "is-dark";
@@ -3705,7 +4206,9 @@ class LimakhosApp {
                 scoreEl.textContent = badge;
               }
               if (lineEl) {
-                lineEl.textContent = line.pv_notations.join("  ");
+                lineEl.innerHTML = line.pv_notations
+                  .map((tok, i) => `<span class="pv-move" data-pv-i="${i}">${escapeHtml(tok)}</span>`)
+                  .join(" ");
               }
             } else {
               btn.classList.add("is-empty");
@@ -3728,6 +4231,7 @@ class LimakhosApp {
           });
           if (placeholderEl) {
             placeholderEl.hidden = false;
+            placeholderEl.style.height = `${this.analysisMultiPv * 32}px`;
             placeholderEl.textContent = this.engineLoadError
               ? `${t.engineLoadError}: ${this.engineLoadError}`
               : !snap && this.mode !== "online"
@@ -3738,6 +4242,15 @@ class LimakhosApp {
           }
         }
       }
+    }
+  }
+
+  /** Play a sequence of engine-suggested moves from the current position (a new variation on the tree). */
+  private async playPrincipalVariation(notations: string[]): Promise<void> {
+    for (const tok of notations) {
+      if (!this.currentSnapshot) return;
+      if (!this.currentSnapshot.legal_moves.some((m) => m.long_notation === tok)) return;
+      await this.commitNotation(tok);
     }
   }
 
@@ -3894,7 +4407,12 @@ class LimakhosApp {
     const t = this.t();
     const moves = this.timeline.slice(1);
     let tableInnerHtml = "";
-    if (moves.length === 0) {
+    const tree = this.reviewActive ? null : this.syncTree();
+    const currentNodeId = this.timeline[this.cursor]?.nodeId;
+    const showTree = Boolean(tree?.hasVariations()) && currentNodeId !== undefined;
+    if (showTree && tree && currentNodeId !== undefined) {
+      tableInnerHtml = renderMoveListHtml(tree, { currentId: currentNodeId, escape: escapeHtml });
+    } else if (moves.length === 0) {
       const emptyMsg = this.timeline[0]?.fen.startsWith("B:") ? t.noMovesYetDark : t.noMovesYet;
       tableInnerHtml = `<div class="moves-empty">${escapeHtml(emptyMsg)}</div>`;
     } else {
@@ -3918,11 +4436,40 @@ class LimakhosApp {
       }
     }
 
+    const onSide = tree && currentNodeId !== undefined && this.cursor > 0;
+    const toolsHtml = onSide
+      ? `
+        <div class="moves-tools">
+          ${
+            tree && !tree.isOnMainLine(currentNodeId)
+              ? `<button type="button" class="li-btn is-sm" id="btn-var-promote">${escapeHtml(t.varPromote)}</button>`
+              : ""
+          }
+          ${
+            showTree
+              ? `<button type="button" class="li-btn is-sm" id="btn-var-delete">${escapeHtml(t.varDelete)}</button>`
+              : ""
+          }
+        </div>`
+      : "";
+
     this.movesPanelEl.innerHTML = `
       <div class="moves-wrap">
         <div class="moves-table ${this.reviewActive && this.review ? "has-review" : ""}">${tableInnerHtml}</div>
       </div>
+      ${toolsHtml}
     `;
+    this.movesPanelEl.querySelector("#btn-var-promote")?.addEventListener("click", () => {
+      void this.promoteCurrentNode();
+    });
+    this.movesPanelEl.querySelector("#btn-var-delete")?.addEventListener("click", () => {
+      void this.deleteCurrentNode();
+    });
+    this.movesPanelEl.querySelectorAll<HTMLButtonElement>("[data-node]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void this.selectTreeNode(Number(btn.dataset.node));
+      });
+    });
 
     this.movesPanelEl.querySelectorAll<HTMLButtonElement>("[data-ply]").forEach((btn) => {
       btn.addEventListener("click", () => {

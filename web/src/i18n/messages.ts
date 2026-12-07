@@ -128,6 +128,79 @@ export interface Messages {
   boardBlue: string;
   boardGreen: string;
   boardWalnut: string;
+  navHome: string;
+  navPuzzles: string;
+  navCommunity: string;
+  modeHome: string;
+  modeProfile: string;
+  modeLeaderboard: string;
+  homeQuickPairing: string;
+  homePlayComputer: string;
+  homeCreateGame: string;
+  homePlayFriend: string;
+  homePlayComputerBtn: string;
+  homeCatBullet: string;
+  homeCatBlitz: string;
+  homeCatRapid: string;
+  homeCatClassical: string;
+  homeCatUnlimited: string;
+  homeOnlineOffline: string;
+  homeOnlineChecking: string;
+  homePickTime: string;
+  homeRandom: string;
+  homePuzzleCard: string;
+  homeStartTraining: string;
+  homeLearnCard: string;
+  homeLessonsDone: string;
+  homeContinueLearning: string;
+  homeRecentGames: string;
+  homeNoGames: string;
+  homeAllGames: string;
+  homeToolsCard: string;
+  homeTagline: string;
+  profileTitle: string;
+  profileSubtitle: string;
+  profileRating: string;
+  profileGames: string;
+  profileWins: string;
+  profileDraws: string;
+  profileLosses: string;
+  profileWinRate: string;
+  profilePuzzleRating: string;
+  profilePuzzlesPlayed: string;
+  profileRatingChart: string;
+  profilePuzzleChart: string;
+  profileChartEmpty: string;
+  profilePuzzleChartEmpty: string;
+  profileGameHistory: string;
+  profileNoGames: string;
+  profileAnalyze: string;
+  profileDelete: string;
+  profileResultWin: string;
+  profileResultLoss: string;
+  profileResultDraw: string;
+  profileTwoPlayers: string;
+  profileVsComputer: string;
+  profileUnrated: string;
+  profileMoves: string;
+  profileClear: string;
+  profileClearConfirm: string;
+  profileRatingToast: string;
+  profileLightWon: string;
+  profileDarkWon: string;
+  varPromote: string;
+  varDelete: string;
+  kbdTitle: string;
+  kbdStep: string;
+  kbdJump: string;
+  kbdFlip: string;
+  kbdBest: string;
+  kbdEngine: string;
+  kbdHelp: string;
+  kbdDraw: string;
+  kbdClose: string;
+  keyboardShortcuts: string;
+  multiPvLabel: string;
   boardPurple: string;
   boardGrey: string;
   pieceSetTitle: string;
@@ -329,6 +402,79 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardBlue: "Lichess Blue",
     boardGreen: "Tournament Green",
     boardWalnut: "Thai Walnut",
+    navHome: "Home",
+    navPuzzles: "PUZZLES",
+    navCommunity: "COMMUNITY",
+    modeHome: "Home",
+    modeProfile: "My profile",
+    modeLeaderboard: "Leaderboard",
+    homeQuickPairing: "Quick pairing",
+    homePlayComputer: "Play the computer",
+    homeCreateGame: "Create a game",
+    homePlayFriend: "Play with a friend",
+    homePlayComputerBtn: "Play with the computer",
+    homeCatBullet: "Bullet",
+    homeCatBlitz: "Blitz",
+    homeCatRapid: "Rapid",
+    homeCatClassical: "Classical",
+    homeCatUnlimited: "Unlimited",
+    homeOnlineOffline: "Online matchmaking needs the game server, which can't be reached right now. You can still play the computer or a friend on this device.",
+    homeOnlineChecking: "Checking the game server…",
+    homePickTime: "Pick a time control to start",
+    homeRandom: "Random",
+    homePuzzleCard: "Puzzles",
+    homeStartTraining: "Train now",
+    homeLearnCard: "Learn",
+    homeLessonsDone: "lessons done",
+    homeContinueLearning: "Continue learning",
+    homeRecentGames: "Recent games",
+    homeNoGames: "No games yet. Play the computer to start your history.",
+    homeAllGames: "All games",
+    homeToolsCard: "Tools",
+    homeTagline: "Free Thai draughts (Makhos 8) — TCA 2025 rules, analysis and puzzles",
+    profileTitle: "My profile",
+    profileSubtitle: "Saved only in this browser",
+    profileRating: "Rating vs computer",
+    profileGames: "Games",
+    profileWins: "Wins",
+    profileDraws: "Draws",
+    profileLosses: "Losses",
+    profileWinRate: "Score",
+    profilePuzzleRating: "Puzzle rating",
+    profilePuzzlesPlayed: "rated puzzles",
+    profileRatingChart: "Rating history",
+    profilePuzzleChart: "Puzzle rating history",
+    profileChartEmpty: "Play rated games against the computer to see your rating graph.",
+    profilePuzzleChartEmpty: "Solve rated puzzles to see your puzzle rating graph.",
+    profileGameHistory: "Game history",
+    profileNoGames: "No games recorded yet.",
+    profileAnalyze: "Analyze",
+    profileDelete: "Delete",
+    profileResultWin: "Win",
+    profileResultLoss: "Loss",
+    profileResultDraw: "Draw",
+    profileTwoPlayers: "Two players",
+    profileVsComputer: "Computer level",
+    profileUnrated: "unrated",
+    profileMoves: "moves",
+    profileClear: "Clear history",
+    profileClearConfirm: "Click again to confirm",
+    profileRatingToast: "Rating",
+    profileLightWon: "Light won",
+    profileDarkWon: "Dark won",
+    varPromote: "Make main line",
+    varDelete: "Delete from here",
+    kbdTitle: "Keyboard shortcuts",
+    kbdStep: "Previous / next move",
+    kbdJump: "First / last move",
+    kbdFlip: "Flip board",
+    kbdBest: "Play the engine's best move",
+    kbdEngine: "Toggle the engine",
+    kbdHelp: "Show / hide this help",
+    kbdDraw: "Right-drag to draw arrows and circles",
+    kbdClose: "Close",
+    keyboardShortcuts: "Keyboard shortcuts",
+    multiPvLabel: "Lines",
     boardPurple: "Purple",
     boardGrey: "Grey",
     pieceSetTitle: "Piece set",
@@ -356,7 +502,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     piecesCount: "Pieces",
     lightShort: "Light",
     darkShort: "Dark",
-    shortcutsHint: "←/→ step • Home/End jump • F flip",
+    shortcutsHint: "←/→ step • ↑/↓ jump • F flip • ? all shortcuts",
     blackFirstToggle: "Black moves first",
     firstMover: "First Move",
     noMovesYetDark: "No moves yet — Dark moves first.",
@@ -550,6 +696,79 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardBlue: "ฟ้าคลาสสิก",
     boardGreen: "เขียวทัวร์นาเมนต์",
     boardWalnut: "ไม้วอลนัตไทย",
+    navHome: "หน้าแรก",
+    navPuzzles: "กลหมากฮอส",
+    navCommunity: "ชุมชน",
+    modeHome: "หน้าแรก",
+    modeProfile: "โปรไฟล์ของฉัน",
+    modeLeaderboard: "อันดับผู้เล่น",
+    homeQuickPairing: "จับคู่ด่วน",
+    homePlayComputer: "เล่นกับคอมพิวเตอร์",
+    homeCreateGame: "สร้างเกม",
+    homePlayFriend: "เล่นกับเพื่อน",
+    homePlayComputerBtn: "เล่นกับคอมพิวเตอร์",
+    homeCatBullet: "บุลเล็ต",
+    homeCatBlitz: "บลิตซ์",
+    homeCatRapid: "แรพิด",
+    homeCatClassical: "คลาสสิก",
+    homeCatUnlimited: "ไม่จำกัดเวลา",
+    homeOnlineOffline: "การจับคู่ออนไลน์ต้องใช้เซิร์ฟเวอร์เกม ซึ่งยังเชื่อมต่อไม่ได้ในขณะนี้ แต่ยังเล่นกับคอมพิวเตอร์หรือเพื่อนบนเครื่องนี้ได้",
+    homeOnlineChecking: "กำลังตรวจสอบเซิร์ฟเวอร์เกม…",
+    homePickTime: "เลือกเวลาเพื่อเริ่มเกม",
+    homeRandom: "สุ่ม",
+    homePuzzleCard: "กลหมากฮอส",
+    homeStartTraining: "ฝึกเลย",
+    homeLearnCard: "เรียนรู้",
+    homeLessonsDone: "บทเรียนที่ผ่านแล้ว",
+    homeContinueLearning: "เรียนต่อ",
+    homeRecentGames: "เกมล่าสุด",
+    homeNoGames: "ยังไม่มีเกม เริ่มเล่นกับคอมพิวเตอร์เพื่อบันทึกประวัติ",
+    homeAllGames: "ดูทั้งหมด",
+    homeToolsCard: "เครื่องมือ",
+    homeTagline: "หมากฮอส 8 ตัว ฟรี — กติกา TCA 2568 วิเคราะห์หมาก และกลหมากฮอส",
+    profileTitle: "โปรไฟล์ของฉัน",
+    profileSubtitle: "บันทึกไว้ในเบราว์เซอร์นี้เท่านั้น",
+    profileRating: "เรทติ้งเทียบกับคอมพิวเตอร์",
+    profileGames: "เกม",
+    profileWins: "ชนะ",
+    profileDraws: "เสมอ",
+    profileLosses: "แพ้",
+    profileWinRate: "คะแนน",
+    profilePuzzleRating: "เรทติ้งกลหมากฮอส",
+    profilePuzzlesPlayed: "ข้อที่นับเรทติ้ง",
+    profileRatingChart: "กราฟเรทติ้ง",
+    profilePuzzleChart: "กราฟเรทติ้งกลหมากฮอส",
+    profileChartEmpty: "เล่นกับคอมพิวเตอร์เพื่อดูกราฟเรทติ้งของคุณ",
+    profilePuzzleChartEmpty: "แก้กลหมากฮอสเพื่อดูกราฟเรทติ้ง",
+    profileGameHistory: "ประวัติเกม",
+    profileNoGames: "ยังไม่มีเกมที่บันทึกไว้",
+    profileAnalyze: "วิเคราะห์",
+    profileDelete: "ลบ",
+    profileResultWin: "ชนะ",
+    profileResultLoss: "แพ้",
+    profileResultDraw: "เสมอ",
+    profileTwoPlayers: "เล่นสองคน",
+    profileVsComputer: "คอมพิวเตอร์ระดับ",
+    profileUnrated: "ไม่นับเรทติ้ง",
+    profileMoves: "ตา",
+    profileClear: "ล้างประวัติ",
+    profileClearConfirm: "คลิกอีกครั้งเพื่อยืนยัน",
+    profileRatingToast: "เรทติ้ง",
+    profileLightWon: "ขาวชนะ",
+    profileDarkWon: "ดำชนะ",
+    varPromote: "ตั้งเป็นสายหลัก",
+    varDelete: "ลบตั้งแต่ตานี้",
+    kbdTitle: "ปุ่มลัด",
+    kbdStep: "ตาก่อนหน้า / ถัดไป",
+    kbdJump: "ตาแรก / ตาสุดท้าย",
+    kbdFlip: "กลับกระดาน",
+    kbdBest: "เดินตามที่เอนจินแนะนำ",
+    kbdEngine: "เปิด/ปิดเอนจิน",
+    kbdHelp: "แสดง/ซ่อนหน้านี้",
+    kbdDraw: "คลิกขวาลากเพื่อวาดลูกศรและวงกลม",
+    kbdClose: "ปิด",
+    keyboardShortcuts: "ปุ่มลัด",
+    multiPvLabel: "จำนวนสาย",
     boardPurple: "ม่วง",
     boardGrey: "เทา",
     pieceSetTitle: "ชุดตัวหมาก",
@@ -577,7 +796,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     piecesCount: "จำนวนหมาก",
     lightShort: "อ่อน",
     darkShort: "เข้ม",
-    shortcutsHint: "←/→ เดินทีละตา • Home/End ต้น-ท้าย • F กลับกระดาน",
+    shortcutsHint: "←/→ เดินทีละตา • ↑/↓ ต้น-ท้าย • F กลับกระดาน • ? ปุ่มลัดทั้งหมด",
     blackFirstToggle: "สีเข้มเดินก่อน (Black first)",
     firstMover: "ฝ่ายเดินก่อน",
     noMovesYetDark: "ยังไม่มีตาเดิน — ฝ่ายสีเข้มเดินก่อน",
