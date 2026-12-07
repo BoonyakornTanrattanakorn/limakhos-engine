@@ -1,4 +1,6 @@
 import type { PuzzleRecord } from "./data";
+import { bumpDay, pruneDays, type DayCounts } from "../profile/activity";
+import { addThemeResult, type ThemeStats } from "../profile/themes";
 import {
   INITIAL_PUZZLE_RATING,
   updatePuzzleRating,
@@ -8,6 +10,8 @@ import {
 export const PUZZLE_PROFILE_KEY = "limakhos_puzzle_profile_v1";
 export const MAX_HISTORY = 30;
 export const MAX_ATTEMPTED = 4000;
+/** Days of puzzle activity kept for the profile heatmap. */
+export const MAX_ACTIVITY_DAYS = 400;
 
 export interface PuzzleHistoryItem {
   id: string;
@@ -30,6 +34,10 @@ export interface PuzzleProfile extends PuzzleRating {
   stormBest: number;
   attempted: string[];
   history: PuzzleHistoryItem[];
+  /** Solve tally per puzzle theme (every attempt, including streak and storm runs). */
+  themes: ThemeStats;
+  /** Puzzles attempted per local calendar day (`YYYY-MM-DD`). */
+  activity: DayCounts;
 }
 
 export function defaultProfile(): PuzzleProfile {
@@ -42,11 +50,43 @@ export function defaultProfile(): PuzzleProfile {
     stormBest: 0,
     attempted: [],
     history: [],
+    themes: {},
+    activity: {},
   };
 }
 
 const num = (v: unknown, fallback: number, min = -Infinity, max = Infinity): number =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function normalizeThemes(raw: unknown): ThemeStats {
+  const out: ThemeStats = {};
+  if (!isRec(raw)) return out;
+  for (const [id, v] of Object.entries(raw)) {
+    if (!isRec(v)) continue;
+    const played = Math.round(num(v.played, 0, 0));
+    if (played <= 0) continue;
+    out[id] = {
+      played,
+      solved: Math.min(played, Math.round(num(v.solved, 0, 0))),
+      ratingSum: num(v.ratingSum, 0, 0),
+    };
+  }
+  return out;
+}
+
+function normalizeActivity(raw: unknown): DayCounts {
+  const out: DayCounts = {};
+  if (!isRec(raw)) return out;
+  for (const [day, v] of Object.entries(raw)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const n = Math.round(num(v, 0, 0));
+    if (n > 0) out[day] = n;
+  }
+  return pruneDays(out, MAX_ACTIVITY_DAYS);
+}
 
 /** Defensive parse: anything unexpected falls back to the default value. */
 export function normalizeProfile(raw: unknown): PuzzleProfile {
@@ -83,6 +123,8 @@ export function normalizeProfile(raw: unknown): PuzzleProfile {
       ? (r.attempted as unknown[]).filter((x): x is string => typeof x === "string").slice(-MAX_ATTEMPTED)
       : [],
     history,
+    themes: normalizeThemes(r.themes),
+    activity: normalizeActivity(r.activity),
   };
 }
 
@@ -125,7 +167,7 @@ export interface RecordOutcome {
  */
 export function recordResult(
   profile: PuzzleProfile,
-  puzzle: Pick<PuzzleRecord, "id" | "rating">,
+  puzzle: Pick<PuzzleRecord, "id" | "rating"> & { themes?: ReadonlyArray<string> },
   solved: boolean,
   rated: boolean,
   now: number = Date.now(),
@@ -155,6 +197,29 @@ export function recordResult(
     puzzleRating: puzzle.rating,
     ts: now,
   };
-  next = { ...next, attempted, history: [...profile.history, item].slice(-MAX_HISTORY) };
+  next = {
+    ...next,
+    attempted,
+    history: [...profile.history, item].slice(-MAX_HISTORY),
+    themes: addThemeResult(profile.themes, puzzle.themes ?? [], solved, puzzle.rating),
+    activity: pruneDays(bumpDay(profile.activity, now), MAX_ACTIVITY_DAYS),
+  };
   return { profile: next, item };
+}
+
+/**
+ * Count an attempt made in a streak / storm run: it feeds the theme tally and the activity
+ * calendar but never the rating, streak or recent-history list.
+ */
+export function recordPractice(
+  profile: PuzzleProfile,
+  puzzle: Pick<PuzzleRecord, "rating"> & { themes?: ReadonlyArray<string> },
+  solved: boolean,
+  now: number = Date.now(),
+): PuzzleProfile {
+  return {
+    ...profile,
+    themes: addThemeResult(profile.themes, puzzle.themes ?? [], solved, puzzle.rating),
+    activity: pruneDays(bumpDay(profile.activity, now), MAX_ACTIVITY_DAYS),
+  };
 }

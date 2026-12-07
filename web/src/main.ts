@@ -106,6 +106,7 @@ import { pickPuzzle, STORM_PENALTY_SECONDS, STORM_SECONDS, stormTarget, streakTa
 import { PuzzleRun } from "./puzzles/session";
 import {
   loadProfile as loadPuzzleProfile,
+  recordPractice as recordPuzzlePractice,
   recordResult as recordPuzzleResult,
   saveProfile as savePuzzleProfile,
   type PuzzleProfile,
@@ -1382,6 +1383,9 @@ class LimakhosApp {
         puzzleRating: this.trainerProfile.rating,
         puzzlesPlayed: this.trainerProfile.played,
         puzzleSeries,
+        puzzleThemes: this.trainerProfile.themes,
+        puzzleActivity: this.trainerProfile.activity,
+        themeLabel: (id) => (PUZZLE_LABELS[this.locale].themes as Record<string, string>)[id] ?? id,
         clearConfirming: this.profileClearConfirming,
         escape: escapeHtml,
       });
@@ -5450,6 +5454,14 @@ class LimakhosApp {
     }
   }
 
+  /** Streak / storm attempts only feed the profile's theme tally and activity calendar. */
+  private recordTrainerPractice(ok: boolean): void {
+    const puzzle = this.trainerPuzzle;
+    if (!puzzle) return;
+    this.trainerProfile = recordPuzzlePractice(this.trainerProfile, puzzle, ok);
+    this.saveTrainerProfile();
+  }
+
   private recordTrainerResult(ok: boolean): void {
     const puzzle = this.trainerPuzzle;
     if (!puzzle || this.trainerResultRecorded || this.trainerTab !== "rated") return;
@@ -5513,8 +5525,10 @@ class LimakhosApp {
     if (this.trainerTab === "rated") {
       this.recordTrainerResult(false);
     } else if (this.trainerTab === "streak") {
+      this.recordTrainerPractice(false);
       void this.revealTrainerSolution().then(() => this.finishTrainerRun());
     } else if (this.trainerTab === "storm") {
+      this.recordTrainerPractice(false);
       this.trainerRunState.mistakes += 1;
       this.trainerTimerEnd -= STORM_PENALTY_SECONDS * 1000;
       const seq = this.trainerSeq;
@@ -5532,6 +5546,7 @@ class LimakhosApp {
     if (this.trainerTab === "rated") {
       if (run && !run.failed) this.recordTrainerResult(true);
     } else if (this.trainerRunState.started && !this.trainerRunState.over) {
+      if (run && !run.failed) this.recordTrainerPractice(true);
       this.trainerRunState.score += 1;
       const seq = this.trainerSeq;
       this.trainerBusy = true;

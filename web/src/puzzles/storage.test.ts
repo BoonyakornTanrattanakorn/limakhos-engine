@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_ACTIVITY_DAYS,
   MAX_HISTORY,
   PUZZLE_PROFILE_KEY,
   defaultProfile,
   loadProfile,
   normalizeProfile,
+  recordPractice,
   recordResult,
   saveProfile,
 } from "./storage";
@@ -75,5 +77,47 @@ describe("puzzle profile storage", () => {
         },
       }),
     ).toEqual(defaultProfile());
+  });
+});
+
+describe("puzzle profile dashboard data", () => {
+  const themed = { id: "a", rating: 1600, themes: ["multiCapture", "endgame"] };
+
+  it("tallies themes and daily activity for rated attempts", () => {
+    const ts = new Date(2026, 5, 3, 10).getTime();
+    let prof = recordResult(defaultProfile(), themed, true, true, ts).profile;
+    prof = recordResult(prof, { ...themed, id: "b" }, false, true, ts + 1000).profile;
+    expect(prof.themes.multiCapture).toEqual({ played: 2, solved: 1, ratingSum: 3200 });
+    expect(prof.themes.endgame.played).toBe(2);
+    expect(prof.activity["2026-06-03"]).toBe(2);
+  });
+
+  it("practice attempts count for themes and activity but not for rating or history", () => {
+    const base = defaultProfile();
+    const prof = recordPractice(base, themed, true, new Date(2026, 5, 4, 9).getTime());
+    expect(prof.themes.multiCapture.solved).toBe(1);
+    expect(prof.activity["2026-06-04"]).toBe(1);
+    expect(prof.rating).toBe(base.rating);
+    expect(prof.history).toEqual([]);
+    expect(prof.played).toBe(0);
+  });
+
+  it("round-trips through normalization and rejects garbage", () => {
+    const prof = recordResult(defaultProfile(), themed, true, true, new Date(2026, 0, 2).getTime()).profile;
+    expect(normalizeProfile(JSON.parse(JSON.stringify(prof)))).toEqual(prof);
+    const bad = normalizeProfile({
+      themes: { x: { played: 2, solved: 9, ratingSum: -4 }, y: "no", z: { played: 0 } },
+      activity: { "2026-01-01": 3, nope: 5, "2026-01-02": -1 },
+    });
+    expect(bad.themes).toEqual({ x: { played: 2, solved: 2, ratingSum: 0 } });
+    expect(bad.activity).toEqual({ "2026-01-01": 3 });
+  });
+
+  it("keeps only the most recent activity days", () => {
+    const activity: Record<string, number> = {};
+    for (let i = 0; i < MAX_ACTIVITY_DAYS + 20; i++) {
+      activity[new Date(2024, 0, 1 + i).toISOString().slice(0, 10)] = 1;
+    }
+    expect(Object.keys(normalizeProfile({ activity }).activity)).toHaveLength(MAX_ACTIVITY_DAYS);
   });
 });

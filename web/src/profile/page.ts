@@ -1,7 +1,9 @@
 import { formatGameDate, opponentLabel, resultLabel } from "../home/lobby";
 import type { Messages } from "../i18n/messages";
 import { ICONS } from "../ui/icons";
+import { buildHeatmap, gamesPerDay, type DayCounts, type Heatmap } from "./activity";
 import { renderRatingChartSvg, type ChartPoint } from "./chart";
+import { themeRows, weakestTheme, type ThemeStats } from "./themes";
 import { historyStats, type GameHistory } from "./history";
 
 export interface ProfileViewData {
@@ -13,6 +15,13 @@ export interface ProfileViewData {
   puzzlesPlayed: number;
   puzzleSeries: ChartPoint[];
   clearConfirming: boolean;
+  /** Puzzle tally per theme id. */
+  puzzleThemes: ThemeStats;
+  /** Puzzles attempted per local day. */
+  puzzleActivity: DayCounts;
+  themeLabel: (id: string) => string;
+  /** Reference day for the activity calendar (defaults to now). */
+  today?: Date;
   escape: (raw: string) => string;
 }
 
@@ -20,11 +29,76 @@ function statBox(value: string | number, label: string): string {
   return `<div class="profile-stat"><strong>${value}</strong><span>${label}</span></div>`;
 }
 
+function monthName(month: number, locale: "th" | "en"): string {
+  try {
+    return new Intl.DateTimeFormat(locale === "th" ? "th-TH" : "en-GB", { month: "short" }).format(
+      new Date(2026, month, 1),
+    );
+  } catch {
+    return String(month + 1);
+  }
+}
+
+/** GitHub / lichess style activity calendar of games and puzzles per day. */
+export function renderHeatmapHtml(
+  map: Heatmap,
+  t: Messages,
+  locale: "th" | "en",
+  escape: (raw: string) => string,
+): string {
+  const months = map.monthStarts
+    .map((m, i) => `<span style="grid-column:${i + 1}">${m >= 0 ? escape(monthName(m, locale)) : ""}</span>`)
+    .join("");
+  const cols = map.weeks
+    .map((week) =>
+      week
+        .map((c) => {
+          if (!c.inRange) return `<span class="heat-cell is-pad"></span>`;
+          const tip = `${c.key}: ${c.games} ${t.profileGamesLower}, ${c.puzzles} ${t.profilePuzzlesLower}`;
+          return `<span class="heat-cell level-${c.level}" title="${escape(tip)}" data-day="${c.key}"></span>`;
+        })
+        .join(""),
+    )
+    .join("");
+  return `
+    <div class="heatmap" role="img" aria-label="${escape(t.profileActivity)}">
+      <div class="heat-scroll">
+        <div class="heat-months" style="--heat-weeks:${map.weeks.length}">${months}</div>
+        <div class="heat-grid" style="--heat-weeks:${map.weeks.length}">${cols}</div>
+      </div>
+      <div class="heat-foot">
+        <span>${map.total} ${escape(t.profileActivities)} • ${map.activeDays} ${escape(t.profileActiveDays)}</span>
+        <span class="heat-legend">${escape(t.profileLess)}
+          ${[0, 1, 2, 3, 4].map((l) => `<span class="heat-cell level-${l}"></span>`).join("")}
+          ${escape(t.profileMore)}</span>
+      </div>
+    </div>`;
+}
+
+/** Bars of the solve rate per puzzle theme. */
+export function renderThemeBarsHtml(d: Pick<ProfileViewData, "t" | "puzzleThemes" | "themeLabel" | "escape">): string {
+  const { t, escape } = d;
+  const rows = themeRows(d.puzzleThemes);
+  if (rows.length === 0) return `<div class="home-empty">${escape(t.profileThemesEmpty)}</div>`;
+  const weak = weakestTheme(rows);
+  return `<div class="theme-bars">${rows
+    .map(
+      (r) => `
+      <div class="theme-bar ${weak?.id === r.id ? "is-weak" : ""}" data-theme="${escape(r.id)}">
+        <span class="theme-bar-name">${escape(d.themeLabel(r.id))}${weak?.id === r.id ? ` <em>${escape(t.profileWeakestTheme)}</em>` : ""}</span>
+        <span class="theme-bar-track" title="${escape(`${t.profileThemeAvg}: ${r.avgRating}`)}"><span class="theme-bar-fill" style="width:${r.rate}%"></span></span>
+        <span class="theme-bar-val">${r.rate}% <small>${r.solved}/${r.played}</small></span>
+      </div>`,
+    )
+    .join("")}</div>`;
+}
+
 /** Local profile page: ratings, win/draw/loss tally, rating charts and the game list. */
 export function renderProfileHtml(d: ProfileViewData): string {
   const { t, escape } = d;
   const stats = historyStats(d.history);
   const games = [...d.history.games].reverse();
+  const heatmap = buildHeatmap(gamesPerDay(d.history.games), d.puzzleActivity, d.today ?? new Date());
 
   const rows =
     games.length === 0
@@ -95,6 +169,16 @@ export function renderProfileHtml(d: ProfileViewData): string {
         <section class="li-box profile-chart-box">
           <div class="li-box-header"><h2 class="li-box-title">${ICONS.review} <span>${escape(t.profilePuzzleChart)}</span></h2></div>
           <div class="li-box-body">${renderRatingChartSvg(d.puzzleSeries, { label: t.profilePuzzleChart, empty: escape(t.profilePuzzleChartEmpty) })}</div>
+        </section>
+
+        <section class="li-box profile-activity-box">
+          <div class="li-box-header"><h2 class="li-box-title">${ICONS.history} <span>${escape(t.profileActivity)}</span></h2></div>
+          <div class="li-box-body">${renderHeatmapHtml(heatmap, t, d.locale, escape)}</div>
+        </section>
+
+        <section class="li-box profile-themes-box">
+          <div class="li-box-header"><h2 class="li-box-title">${ICONS.trainer} <span>${escape(t.profileThemes)}</span></h2></div>
+          <div class="li-box-body">${renderThemeBarsHtml(d)}</div>
         </section>
 
         <section class="li-box profile-games-box">

@@ -305,6 +305,18 @@ export interface Messages {
   exportFailed: string;
   linkCopied: string;
   sharedPositionLoaded: string;
+  profileActivity: string;
+  profileActivities: string;
+  profileActiveDays: string;
+  profileLess: string;
+  profileMore: string;
+  profileGamesLower: string;
+  profilePuzzlesLower: string;
+  profileThemes: string;
+  profileThemesEmpty: string;
+  profileThemeSolved: string;
+  profileThemeAvg: string;
+  profileWeakestTheme: string;
 }
 
 export const MESSAGES: Record<Locale, Messages> = {
@@ -622,6 +634,18 @@ export const MESSAGES: Record<Locale, Messages> = {
     exportFailed: "Export failed",
     linkCopied: "Link copied",
     sharedPositionLoaded: "Position from link loaded",
+    profileActivity: "Activity",
+    profileActivities: "activities",
+    profileActiveDays: "active days",
+    profileLess: "Less",
+    profileMore: "More",
+    profileGamesLower: "games",
+    profilePuzzlesLower: "puzzles",
+    profileThemes: "Puzzle performance by theme",
+    profileThemesEmpty: "Solve a few puzzles to see how you do on each theme.",
+    profileThemeSolved: "solved",
+    profileThemeAvg: "avg. puzzle rating",
+    profileWeakestTheme: "Needs practice",
   },
   th: {
     appTitle: "Limakhos",
@@ -937,5 +961,17 @@ export const MESSAGES: Record<Locale, Messages> = {
     exportFailed: "ส่งออกไม่สำเร็จ",
     linkCopied: "คัดลอกลิงก์แล้ว",
     sharedPositionLoaded: "โหลดตำแหน่งจากลิงก์แล้ว",
+    profileActivity: "กิจกรรม",
+    profileActivities: "กิจกรรม",
+    profileActiveDays: "วันที่เล่น",
+    profileLess: "น้อย",
+    profileMore: "มาก",
+    profileGamesLower: "เกม",
+    profilePuzzlesLower: "โจทย์",
+    profileThemes: "ผลโจทย์แยกตามธีม",
+    profileThemesEmpty: "แก้โจทย์สักสองสามข้อเพื่อดูผลแยกตามธีม",
+    profileThemeSolved: "แก้ได้",
+    profileThemeAvg: "เรตติ้งโจทย์เฉลี่ย",
+    profileWeakestTheme: "ควรฝึกเพิ่ม",
   },
 };
