@@ -1,0 +1,78 @@
+# Builds the two server-side Docker images used by the Limakhos deployment and pushes them to GHCR:
+#   ghcr.io/<owner>/makhos-draughtsnet   (draughtsnet worker, crates/makhos-draughtsnet)
+#   ghcr.io/<owner>/makhos-tb-server     (tablebase HTTP service, crates/makhos-tb-server)
+# Both Dockerfiles are built from the repository root (the cargo workspace needs every member manifest).
+#
+# Triggers: a version tag (v*) publishes <tag> and `latest`; a push to master publishes `edge`; manual run on any ref.
+# Pull requests only build (no push), so image breakage is caught early.
+name: Images
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - ".github/workflows/images.yml"
+  pull_request:
+    paths:
+      - "crates/makhos-draughtsnet/**"
+      - "crates/makhos-tb-server/**"
+      - ".github/workflows/images.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: makhos-draughtsnet
+            dockerfile: crates/makhos-draughtsnet/Dockerfile
+          - name: makhos-tb-server
+            dockerfile: crates/makhos-tb-server/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          # image names must be lowercase; the owner is lowercased by the action
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/master' }}
+            type=sha,format=short
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
