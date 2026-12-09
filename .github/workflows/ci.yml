@@ -21,6 +21,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Run Rust workspace tests
         run: cargo test --workspace
+      - name: Run makhos-core fixture generator tests
+        run: cargo test -p makhos-core --features fixtures
       - name: Install web dependencies
         working-directory: web
         run: npm ci

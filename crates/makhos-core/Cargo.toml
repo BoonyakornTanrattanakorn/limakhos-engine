@@ -7,3 +7,15 @@ description = "Core rules, bitboard representation, move generation, and PDN/FEN
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
+
+[features]
+# Deterministic JSON fixture generator (`makhos-fixtures` bin + `fixtures` module) used to
+# cross-check other implementations of the Thai rules. Off by default so the core library
+# (and the wasm build) stays free of serde_json.
+fixtures = ["dep:serde_json"]
+
+[[bin]]
+name = "makhos-fixtures"
+path = "src/bin/makhos-fixtures.rs"
+required-features = ["fixtures"]

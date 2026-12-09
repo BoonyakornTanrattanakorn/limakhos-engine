@@ -2,6 +2,8 @@
 //! 8-piece Thai Draughts (Makhos 8 — Thailand Chess Association B.E. 2568 / 2025).
 
 pub mod fast_move;
+#[cfg(feature = "fixtures")]
+pub mod fixtures;
 pub mod game;
 pub mod moves;
 pub mod notation;
