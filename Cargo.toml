@@ -7,6 +7,8 @@ members = [
     "crates/makhos-server",
     "crates/makhos-tb",
     "crates/makhos-puzzles",
+    "crates/makhos-draughtsnet",
+    "crates/makhos-tb-server",
 ]
 # makhos-worker targets Cloudflare Workers (wasm32) and keeps its own Cargo.lock so its
 # wasm-bindgen / worker-build versions never constrain the web wasm build. See crates/makhos-worker/README.md.

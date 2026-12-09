@@ -1,0 +1,25 @@
+[package]
+name = "makhos-tb-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Small HTTP service over makhos-tb: GET /api/tablebase?fen= for the lidraughts fork's analysis board"
+
+[dependencies]
+makhos-core = { path = "../makhos-core" }
+makhos-tb = { path = "../makhos-tb" }
+axum = "0.7"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[[bin]]
+name = "makhos-tb-server"
+path = "src/main.rs"
