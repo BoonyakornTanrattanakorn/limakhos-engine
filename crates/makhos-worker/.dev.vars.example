@@ -1,0 +1,5 @@
+# Copy to .dev.vars (git-ignored) for `wrangler dev`. These override [vars] in wrangler.toml locally.
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+# Integration tests only: a JWKS JSON string; makes issuer "limakhos-test" acceptable and skips
+# fetching Google's keys. Leave unset for real Google sign-in.
+# GOOGLE_JWKS_OVERRIDE={"keys":[{"kty":"RSA","kid":"test","alg":"RS256","use":"sig","n":"...","e":"AQAB"}]}

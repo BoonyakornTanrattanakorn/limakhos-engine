@@ -9,7 +9,7 @@
     "build": "npm run build:wasm && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "deploy": "cross-env VITE_BASE_PATH=/limakhos/ npm run build && gh-pages -d dist --nojekyll"
+    "deploy": "cross-env VITE_BASE_PATH=/limakhos-engine/ npm run build && gh-pages -d dist --nojekyll --repo https://github.com/BoonyakornTanrattanakorn/limakhos-engine.git"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

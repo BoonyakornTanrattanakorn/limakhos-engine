@@ -4,6 +4,7 @@ import type {
   AnalysisResult,
   GameOutcome,
   MoveDto,
+  MoveScoresResult,
   PositionSnapshot,
   WasmRequest,
   WasmResponse,
@@ -54,6 +55,17 @@ export interface AnalyzeOptions {
   onProgress?: (update: AnalysisProgressUpdate) => void;
 }
 
+export interface ScoreMovesOptions {
+  maxDepth?: number;
+  maxNodes?: number;
+  maxTimeMs?: number;
+  historyHashes?: string[];
+  /** Optional subset of legal moves (long notation) to score. */
+  moves?: string[];
+  /** Review worker lane; each lane owns an independent worker (and transposition table). */
+  lane?: number;
+}
+
 export type EngineLoadState = "idle" | "loading" | "ready" | "error";
 
 export type EngineLoadListener = (state: EngineLoadState, error: Error | null) => void;
@@ -68,6 +80,8 @@ export type EngineLoadListener = (state: EngineLoadState, error: Error | null) =
 export class MakhosEngineClient {
   private rulesSlot: WorkerSlot | null = null;
   private analysisSlots: WorkerSlot[] = [];
+  private reviewSlots: WorkerSlot[] = [];
+  private reviewRunId = 0;
   private nextId = 1;
   private activeAnalysisRunId = 0;
   private compiledModule: WebAssembly.Module | null = null;
@@ -241,6 +255,8 @@ export class MakhosEngineClient {
       } else {
         const idx = this.analysisSlots.indexOf(slot);
         if (idx !== -1) this.analysisSlots.splice(idx, 1);
+        const reviewIdx = this.reviewSlots.indexOf(slot);
+        if (reviewIdx !== -1) this.reviewSlots.splice(reviewIdx, 1);
       }
     };
 
@@ -580,6 +596,46 @@ export class MakhosEngineClient {
     };
   }
 
+  /**
+   * Score every legal move of a position (best first) on a dedicated review worker lane that is
+   * independent from the live analysis pool, so a running game review never fights the analysis board.
+   */
+  async scoreMoves(fen: string, opts: ScoreMovesOptions = {}): Promise<MoveScoresResult> {
+    await this.ensureLoaded();
+    const runId = this.reviewRunId;
+    const lane = Math.max(0, Math.min(15, Math.round(opts.lane ?? 0)));
+    while (this.reviewSlots.length <= lane) {
+      this.reviewSlots.push(this.createSlot(false));
+    }
+    const slot = this.reviewSlots[lane];
+    const resp = await this.callOnSlot(slot, {
+      cmd: "score_moves",
+      fen,
+      max_depth: Math.max(1, Math.min(48, Math.round(opts.maxDepth ?? 8))),
+      max_nodes: opts.maxNodes,
+      max_time_ms: opts.maxTimeMs !== undefined && opts.maxTimeMs > 0 ? Math.round(opts.maxTimeMs) : undefined,
+      history_hashes: opts.historyHashes,
+      moves: opts.moves,
+    });
+    if (runId !== this.reviewRunId) throw new AnalysisCancelledError();
+    if (resp.ok !== "move_scores") throw new Error(`Unexpected response: ${resp.ok}`);
+    return resp;
+  }
+
+  /** Abort any in-flight game review by tearing down its worker lanes. */
+  cancelReview(): void {
+    this.reviewRunId += 1;
+    const err = new AnalysisCancelledError();
+    for (const slot of this.reviewSlots) {
+      slot.worker.terminate();
+      for (const [, p] of slot.pending) {
+        p.reject(err);
+      }
+      slot.pending.clear();
+    }
+    this.reviewSlots = [];
+  }
+
   async aiMove(
     fen: string,
     level: number,
@@ -655,6 +711,7 @@ export class MakhosEngineClient {
   destroy(): void {
     this.loadGeneration += 1;
     this.cancelAnalysis();
+    this.cancelReview();
     if (this.rulesSlot) {
       this.rulesSlot.worker.terminate();
       this.rulesSlot.pending.clear();

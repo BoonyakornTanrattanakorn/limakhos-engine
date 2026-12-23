@@ -3,6 +3,7 @@ import {
   BOARD_THEMES,
   DEFAULT_UI_PREFS,
   LS_UI_PREFS_KEY,
+  LS_UI_PREFS_KEY_V1,
   applyThemeAttributes,
   loadUiPrefs,
   saveUiPrefs,
@@ -42,21 +43,31 @@ describe("ui prefs", () => {
     vi.unstubAllGlobals();
   });
 
-  it("exposes expected defaults and Lichess board theme palettes", () => {
+  it("exposes expected defaults and board theme palettes", () => {
     expect(DEFAULT_UI_PREFS).toEqual({
-      uiTheme: "dark",
-      boardTheme: "brown",
+      uiTheme: "light",
+      boardTheme: "wood",
+      pieceSet: "disc",
       showNumbers: true,
+      edgeNumbers: true,
       showMainDiagonal: true,
       blackFirst: false,
       locale: "th",
+      sound: true,
+      animation: "normal",
+      highlightLastMove: true,
+      showLegalMoves: true,
+      premove: true,
     });
 
     expect(BOARD_THEMES).toEqual([
+      { id: "wood", lightHex: "#e2c497", darkHex: "#b9743f" },
       { id: "brown", lightHex: "#f0d9b5", darkHex: "#b58863" },
       { id: "blue", lightHex: "#dee3e6", darkHex: "#8ca2ad" },
       { id: "green", lightHex: "#ffffdd", darkHex: "#86a666" },
       { id: "walnut", lightHex: "#d7b892", darkHex: "#7d5434" },
+      { id: "purple", lightHex: "#d9cfe3", darkHex: "#8a6fa6" },
+      { id: "grey", lightHex: "#dcdcdc", darkHex: "#8d8d8d" },
     ]);
   });
 
@@ -91,27 +102,54 @@ describe("ui prefs", () => {
     );
 
     expect(loadUiPrefs()).toEqual({
-      uiTheme: "dark",
+      ...DEFAULT_UI_PREFS,
+      uiTheme: "light",
       boardTheme: "walnut",
       showNumbers: false,
-      showMainDiagonal: true,
-      blackFirst: false,
-      locale: "th",
     });
+  });
+
+  it("rejects unknown piece sets and animation speeds", () => {
+    localStorage.setItem(
+      LS_UI_PREFS_KEY,
+      JSON.stringify({ pieceSet: "gothic", animation: "warp", sound: "loud" }),
+    );
+    const loaded = loadUiPrefs();
+    expect(loaded.pieceSet).toBe("disc");
+    expect(loaded.animation).toBe("normal");
+    expect(loaded.sound).toBe(true);
   });
 
   it("persists and loads valid preferences roundtrip", () => {
     const custom: UiPrefs = {
       uiTheme: "light",
-      boardTheme: "green",
+      boardTheme: "purple",
+      pieceSet: "flat",
       showNumbers: false,
+      edgeNumbers: false,
       showMainDiagonal: false,
       blackFirst: true,
       locale: "en",
+      sound: false,
+      animation: "slow",
+      highlightLastMove: false,
+      showLegalMoves: false,
+      premove: false,
     };
 
     saveUiPrefs(custom);
     expect(loadUiPrefs()).toEqual(custom);
+  });
+
+  it("moves old default looks to the new ones but keeps real choices from v1", () => {
+    localStorage.setItem(
+      LS_UI_PREFS_KEY_V1,
+      JSON.stringify({ uiTheme: "dark", boardTheme: "blue", pieceSet: "classic", locale: "en", sound: false }),
+    );
+    expect(loadUiPrefs()).toEqual({ ...DEFAULT_UI_PREFS, boardTheme: "blue", locale: "en", sound: false });
+
+    saveUiPrefs({ ...DEFAULT_UI_PREFS, uiTheme: "dark" });
+    expect(loadUiPrefs().uiTheme).toBe("dark");
   });
 
   it("handles localStorage errors without throwing", () => {
@@ -135,6 +173,7 @@ describe("ui prefs", () => {
     applyThemeAttributes({ uiTheme: "light", boardTheme: "blue" });
     expect(dataset.theme).toBe("light");
     expect(dataset.boardTheme).toBe("blue");
+    expect(dataset.pieceSet).toBe("disc");
 
     vi.stubGlobal("document", undefined);
     expect(() =>

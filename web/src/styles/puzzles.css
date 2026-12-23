@@ -1,0 +1,266 @@
+/* Puzzle trainer: rated training, streak and storm */
+
+.pz-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pz-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--bg-recessed);
+}
+
+.pz-tab {
+  padding: 6px 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pz-tab:hover {
+  color: var(--text-strong);
+  background: var(--bg-hover);
+}
+
+.pz-tab.is-active {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.pz-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.pz-rating-row,
+.pz-score-row,
+.pz-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pz-rating {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.pz-rating-label {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.pz-rating-value {
+  font-size: 1.35rem;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.pz-delta {
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pz-delta.is-up {
+  color: var(--green-hover);
+}
+
+.pz-delta.is-down {
+  color: var(--danger);
+}
+
+.pz-prompt {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-recessed);
+}
+
+.pz-prompt-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.pz-prompt-sub {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.pz-prompt.is-good {
+  border-color: rgba(98, 153, 36, 0.55);
+  background: var(--green-bg);
+}
+
+.pz-prompt.is-good .pz-prompt-title {
+  color: var(--green-hover);
+}
+
+.pz-prompt.is-bad {
+  border-color: rgba(204, 51, 51, 0.55);
+  background: var(--danger-bg);
+}
+
+.pz-prompt.is-bad .pz-prompt-title {
+  color: var(--danger);
+}
+
+.pz-prompt.is-hint {
+  border-color: rgba(213, 145, 32, 0.55);
+  background: var(--amber-bg);
+}
+
+.pz-prompt.is-hint .pz-prompt-title {
+  color: var(--amber);
+}
+
+.pz-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pz-id {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.pz-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+
+.pz-link:hover {
+  text-decoration: underline;
+}
+
+.pz-themes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.pz-themes-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.pz-theme {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.pz-note,
+.pz-empty {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.pz-controls {
+  flex-wrap: wrap;
+}
+
+.pz-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.pz-filter select {
+  flex: 1;
+  max-width: 220px;
+  padding: 5px 6px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-recessed);
+  color: var(--text);
+  font: inherit;
+}
+
+.pz-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pz-chip {
+  min-width: 36px;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  color: #fff;
+}
+
+.pz-chip.is-ok {
+  background: var(--green);
+}
+
+.pz-chip.is-fail {
+  background: var(--danger);
+}
+
+.pz-chip:hover {
+  filter: brightness(1.12);
+}
+
+.pz-chip.is-current {
+  border-color: var(--text-strong);
+}
+
+.pz-storm-clock {
+  align-self: center;
+  padding: 6px 18px;
+  border-radius: var(--radius);
+  background: var(--clock-running-bg);
+  color: var(--clock-running-text);
+  font-family: var(--font-mono);
+  font-size: 2rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pz-storm-clock.is-low {
+  background: var(--clock-low-bg);
+  color: var(--clock-low-text);
+}
+
+.pz-score-row strong {
+  color: var(--text-strong);
+  font-size: 1.1rem;
+}

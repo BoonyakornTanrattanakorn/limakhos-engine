@@ -6,6 +6,8 @@ import {
   squareToRowCol,
 } from "./coords";
 import { renderPieceSvg } from "./pieces";
+import { canQueuePremove, type Premove } from "./premove";
+import type { PieceSet } from "../ui/prefs";
 
 export interface BoardArrow {
   from: number;
@@ -16,19 +18,43 @@ export interface BoardArrow {
   width?: number;
 }
 
+/** Small round label drawn over the top-right corner of a square (e.g. a move-quality mark). */
+export interface BoardBadge {
+  square: number;
+  label: string;
+  color: string;
+}
+
 export interface BoardState {
   pieces: PieceDto[];
   legalMoves: MoveDto[];
   hasCapture: boolean;
   orientation: Color;
   showNumbers: boolean;
+  /** Draw the numbers along the right and bottom edges instead of inside each square. */
+  edgeNumbers?: boolean;
   showMainDiagonal: boolean;
   interactive: boolean;
   lastMove?: { from: number; to: number; path?: number[] } | null;
   arrows?: BoardArrow[];
+  badge?: BoardBadge | null;
+  /** Piece artwork; defaults to `classic`. */
+  pieceSet?: PieceSet;
+  /** Tint the last-move squares (default true). */
+  highlightLastMove?: boolean;
+  /** Draw dots on legal destination squares (default true). */
+  showLegalMoves?: boolean;
+  /** Slide animation duration in ms; 0 disables sliding (default 300). */
+  animationMs?: number;
+  /** While the board is not interactive, this side may queue a single premove. */
+  premoveColor?: Color | null;
+  /** The currently queued premove (drawn on the board). */
+  premove?: Premove | null;
 }
 
 export type OnMoveSelected = (move: MoveDto) => void;
+/** Called with a new premove, or `null` when the user cancels the queued one. */
+export type OnPremove = (premove: Premove | null) => void;
 
 interface LogicalCell {
   row: number;
@@ -56,12 +82,19 @@ export class MakhosBoard {
   private boardFrame: HTMLDivElement;
   private gridEl: HTMLDivElement;
   private piecesLayer: HTMLDivElement;
+  private coordsEl: HTMLDivElement;
   private svgLayer: SVGSVGElement;
   private state: BoardState;
   private onMove: OnMoveSelected;
+  private animateNext = false;
+  /** The next move was dragged by the user, so the piece is already at its destination. */
+  private suppressSlide = false;
 
   /** Current multi-step prefix selected by the user (e.g. `[5]` or `[5, 14]`). */
   private selectedPrefix: number[] = [];
+  /** Origin of a premove the user is currently choosing a destination for. */
+  private premoveFrom: number | null = null;
+  private onPremove: OnPremove | null = null;
   private dragging: {
     sq: number;
     el: HTMLDivElement;
@@ -99,7 +132,10 @@ export class MakhosBoard {
     this.svgLayer.setAttribute("viewBox", "0 0 800 800");
 
     this.boardFrame.append(this.gridEl, this.piecesLayer, this.svgLayer);
-    this.root.appendChild(this.boardFrame);
+    this.coordsEl = document.createElement("div");
+    this.coordsEl.className = "makhos-coords";
+    this.coordsEl.setAttribute("aria-hidden", "true");
+    this.root.append(this.boardFrame, this.coordsEl);
 
     this.gridEl.addEventListener("pointerdown", this.handleGridPointerDown);
     this.boardFrame.addEventListener("contextmenu", this.handleContextMenu);
@@ -109,11 +145,23 @@ export class MakhosBoard {
     this.render();
   }
 
+  setPremoveHandler(handler: OnPremove | null): void {
+    this.onPremove = handler;
+  }
+
+  /** Slide the piece of the last move from its origin on the next render (opponent / scripted moves). */
+  animateNextMove(): void {
+    this.animateNext = true;
+  }
+
   setState(next: Partial<BoardState>): void {
     const positionChanged =
       (next.pieces !== undefined && next.pieces !== this.state.pieces) ||
       (next.legalMoves !== undefined && next.legalMoves !== this.state.legalMoves);
     this.state = { ...this.state, ...next };
+    if (positionChanged || !this.state.premoveColor) {
+      this.premoveFrom = null;
+    }
     if (positionChanged) {
       this.selectedPrefix = [];
       if (this.dragging) {
@@ -170,6 +218,7 @@ export class MakhosBoard {
   private handleGridPointerDown = (ev: PointerEvent): void => {
     // Right-click starts a square mark or arrow annotation
     if (ev.button === 2) {
+      this.cancelPremove();
       const cell = this.logicalCellFromClientPoint(ev.clientX, ev.clientY);
       if (!cell) return;
       this.rightDrawing = {
@@ -186,13 +235,17 @@ export class MakhosBoard {
     if (this.userCircles.length > 0 || this.userArrows.length > 0) {
       this.userCircles = [];
       this.userArrows = [];
-      if (!this.state.interactive) {
+      if (!this.state.interactive && !this.state.premoveColor) {
         this.renderArrows();
         return;
       }
+      this.renderArrows();
     }
 
-    if (!this.state.interactive) return;
+    if (!this.state.interactive) {
+      this.handlePremovePointerDown(ev);
+      return;
+    }
 
     const sq = this.squareFromClientPoint(ev.clientX, ev.clientY);
     if (sq === null) {
@@ -248,6 +301,50 @@ export class MakhosBoard {
     }
   };
 
+  private cancelPremove(): void {
+    const had = this.premoveFrom !== null || Boolean(this.state.premove);
+    this.premoveFrom = null;
+    if (this.state.premove) this.onPremove?.(null);
+    if (had) this.render();
+  }
+
+  /** Premove selection while it is the opponent's turn: click or drag one of our pieces somewhere. */
+  private handlePremovePointerDown(ev: PointerEvent): void {
+    const color = this.state.premoveColor;
+    if (!color) return;
+    const sq = this.squareFromClientPoint(ev.clientX, ev.clientY);
+    const own = sq !== null && this.state.pieces.some((p) => p.square === sq && p.color === color);
+
+    if (sq !== null && !own && this.premoveFrom !== null) {
+      this.tryQueuePremove(this.premoveFrom, sq);
+      return;
+    }
+    if (this.state.premove) this.onPremove?.(null);
+    if (sq !== null && own) {
+      this.premoveFrom = sq;
+      this.render();
+      const pieceEl = this.piecesLayer.querySelector<HTMLDivElement>(`[data-square="${sq}"]`);
+      if (pieceEl) {
+        this.dragging = { sq, el: pieceEl, pointerId: ev.pointerId };
+        pieceEl.classList.add("is-dragging");
+        this.moveDraggedPiece(ev.clientX, ev.clientY);
+      }
+      return;
+    }
+    this.premoveFrom = null;
+    this.render();
+  }
+
+  private tryQueuePremove(from: number, to: number): void {
+    const color = this.state.premoveColor;
+    this.premoveFrom = null;
+    if (color && canQueuePremove(this.state.pieces, color, from, to)) {
+      this.onPremove?.({ from, to });
+    } else {
+      this.render();
+    }
+  }
+
   private handlePointerMove = (ev: PointerEvent): void => {
     if (!this.dragging || ev.pointerId !== this.dragging.pointerId) return;
     this.moveDraggedPiece(ev.clientX, ev.clientY);
@@ -278,6 +375,14 @@ export class MakhosBoard {
     this.dragging = null;
 
     const dropSq = this.squareFromClientPoint(ev.clientX, ev.clientY);
+    if (!this.state.interactive && this.state.premoveColor) {
+      if (dropSq !== null && dropSq !== sq) {
+        this.tryQueuePremove(sq, dropSq);
+      } else {
+        this.render();
+      }
+      return;
+    }
     if (dropSq === null || dropSq === sq) {
       this.render();
       return;
@@ -287,12 +392,14 @@ export class MakhosBoard {
     const stepIdx = this.selectedPrefix.length;
     const finalMatches = candidates.filter((m) => m.to === dropSq);
     if (finalMatches.length === 1) {
+      this.suppressSlide = true;
       this.commitMove(finalMatches[0]);
       return;
     }
 
     const stepMatches = candidates.filter((m) => m.path[stepIdx] === dropSq);
     if (stepMatches.length === 1 && stepMatches[0].path.length === stepIdx + 1) {
+      this.suppressSlide = true;
       this.commitMove(stepMatches[0]);
       return;
     }
@@ -384,7 +491,12 @@ export class MakhosBoard {
 
   private render(): void {
     this.boardFrame.classList.toggle("is-interactive", this.state.interactive);
+    this.boardFrame.classList.toggle(
+      "is-premovable",
+      !this.state.interactive && Boolean(this.state.premoveColor),
+    );
     this.renderGrid();
+    this.renderEdgeNumbers();
     this.renderPieces();
     this.renderArrows();
   }
@@ -402,7 +514,7 @@ export class MakhosBoard {
     }
 
     const lastSquares = new Set<number>();
-    if (this.state.lastMove) {
+    if (this.state.lastMove && this.state.highlightLastMove !== false) {
       lastSquares.add(this.state.lastMove.from);
       lastSquares.add(this.state.lastMove.to);
     }
@@ -429,6 +541,13 @@ export class MakhosBoard {
           if (sq === selectedSq || this.selectedPrefix.includes(sq)) {
             cell.classList.add("is-selected");
           }
+          if (
+            this.premoveFrom === sq ||
+            this.state.premove?.from === sq ||
+            this.state.premove?.to === sq
+          ) {
+            cell.classList.add("is-premove");
+          }
           if (this.state.interactive && movableFrom.has(sq)) {
             cell.classList.add("is-movable-square");
             if (this.state.hasCapture) {
@@ -436,7 +555,7 @@ export class MakhosBoard {
             }
           }
 
-          if (this.state.showNumbers) {
+          if (this.state.showNumbers && !this.state.edgeNumbers) {
             const num = document.createElement("span");
             num.className = "sq-num";
             num.textContent = String(sq);
@@ -446,14 +565,37 @@ export class MakhosBoard {
           if (nextStepTargets.has(sq) || finalTargets.has(sq)) {
             cell.classList.add("is-legal-dest");
             cell.dataset.legalDest = "true";
-            const dot = document.createElement("span");
-            dot.className = finalTargets.has(sq) ? "move-dot is-final" : "move-dot is-step";
-            cell.appendChild(dot);
+            const isFinal = finalTargets.has(sq);
+            // Intermediate jump landings are always shown: they disambiguate multi-jumps.
+            if (!isFinal || this.state.showLegalMoves !== false) {
+              const dot = document.createElement("span");
+              dot.className = isFinal ? "move-dot is-final" : "move-dot is-step";
+              cell.appendChild(dot);
+            }
           }
         }
 
         this.gridEl.appendChild(cell);
       }
+    }
+  }
+
+  private renderEdgeNumbers(): void {
+    const visible = this.state.showNumbers && Boolean(this.state.edgeNumbers);
+    this.root.classList.toggle("has-edge-numbers", visible);
+    this.coordsEl.innerHTML = "";
+    if (!visible) return;
+    const add = (sq: number | null, edge: "right" | "bottom", index: number) => {
+      if (sq === null) return;
+      const el = document.createElement("span");
+      el.className = `edge-num is-${edge}`;
+      el.style.setProperty("--i", String(index));
+      el.textContent = String(sq);
+      this.coordsEl.appendChild(el);
+    };
+    for (let i = 0; i < 8; i++) {
+      add(displayCellToSquare(i, 7, this.state.orientation), "right", i);
+      add(displayCellToSquare(7, i, this.state.orientation), "bottom", i);
     }
   }
 
@@ -471,10 +613,34 @@ export class MakhosBoard {
       el.dataset.square = String(p.square);
       el.style.left = `${displayCol * 12.5}%`;
       el.style.top = `${displayRow * 12.5}%`;
-      el.innerHTML = renderPieceSvg(p.color, p.kind);
+      el.innerHTML = renderPieceSvg(p.color, p.kind, this.state.pieceSet ?? "classic");
 
       this.piecesLayer.appendChild(el);
     }
+    this.playPendingSlide();
+  }
+
+  private playPendingSlide(): void {
+    const suppressed = this.suppressSlide;
+    this.suppressSlide = false;
+    if (!this.animateNext) return;
+    this.animateNext = false;
+    const ms = this.state.animationMs ?? 300;
+    const last = this.state.lastMove;
+    if (suppressed || ms <= 0 || !last || last.from === last.to) return;
+    const mover = this.piecesLayer.querySelector<HTMLElement>(`[data-square="${last.to}"]`);
+    if (!mover) return;
+    const start = squareToDisplayCell(last.from, this.state.orientation);
+    const endLeft = mover.style.left;
+    const endTop = mover.style.top;
+    mover.style.transition = "none";
+    mover.style.left = `${start.displayCol * 12.5}%`;
+    mover.style.top = `${start.displayRow * 12.5}%`;
+    mover.style.zIndex = "6";
+    void mover.offsetWidth;
+    mover.style.transition = `left ${ms}ms ease-in-out, top ${ms}ms ease-in-out`;
+    mover.style.left = endLeft;
+    mover.style.top = endTop;
   }
 
   private cellCenterSvg(cell: LogicalCell): { x: number; y: number } {
@@ -529,7 +695,7 @@ export class MakhosBoard {
     }
 
     this.svgLayer.innerHTML = "";
-    if (arrows.length === 0 && this.userCircles.length === 0) return;
+    if (arrows.length === 0 && this.userCircles.length === 0 && !this.state.badge) return;
 
     const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     this.svgLayer.appendChild(defs);
@@ -624,5 +790,36 @@ export class MakhosBoard {
       group.appendChild(path);
       this.svgLayer.appendChild(group);
     });
+
+    this.renderBadge();
+  }
+
+  private renderBadge(): void {
+    const badge = this.state.badge;
+    if (!badge) return;
+    const center = this.cellCenterSvg(squareToRowCol(badge.square));
+    const cx = center.x + 33;
+    const cy = center.y - 33;
+    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    group.setAttribute("class", "makhos-badge");
+    const disc = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    disc.setAttribute("cx", String(cx));
+    disc.setAttribute("cy", String(cy));
+    disc.setAttribute("r", "20");
+    disc.setAttribute("fill", badge.color);
+    disc.setAttribute("stroke", "#fff");
+    disc.setAttribute("stroke-width", "3");
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", String(cx));
+    text.setAttribute("y", String(cy + 1));
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("dominant-baseline", "central");
+    text.setAttribute("fill", "#fff");
+    text.setAttribute("font-weight", "800");
+    text.setAttribute("font-size", badge.label.length > 1 ? "22" : "26");
+    text.setAttribute("font-family", "system-ui, sans-serif");
+    text.textContent = badge.label;
+    group.append(disc, text);
+    this.svgLayer.appendChild(group);
   }
 }

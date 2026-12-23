@@ -1,0 +1,33 @@
+[package]
+name = "makhos-worker"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Limakhos Contributors"]
+description = "Cloudflare Workers backend (Worker + Durable Objects + D1) for Limakhos"
+publish = false
+
+# Standalone workspace root: excluded from the repo workspace, has its own Cargo.lock.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+makhos-core = { path = "../makhos-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.2"
+
+# Only the wasm32 build links the Workers runtime glue; pure modules stay natively testable.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = { version = "0.9.0", features = ["d1"] }
+# getrandom's `js` backend maps to crypto.getRandomValues (unifies with the dep above).
+getrandom = { version = "0.2", features = ["js"] }
+# Direct dep only to turn on WebCrypto bindings (RS256 verification); version unifies with worker's.
+web-sys = { version = "0.3", features = ["Crypto", "SubtleCrypto", "CryptoKey"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

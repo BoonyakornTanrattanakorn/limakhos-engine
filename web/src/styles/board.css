@@ -1,5 +1,18 @@
 /* Lichess / Lidraughts board themes, highlights, eval bar, and piece styling */
 
+:root {
+  --sq-texture: none;
+}
+
+/* Wood: the grain is generated noise, so there is no image to download. */
+[data-board-theme="wood"] {
+  --sq-light: #e8cb9f;
+  --sq-dark: #c0753a;
+  --sq-dark-diag: #ba7036;
+  --sq-coord-on-dark: rgba(255, 238, 214, 0.92);
+  --sq-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='800'%3E%3Cfilter id='g' color-interpolation-filters='sRGB' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.004 .09' numOctaves='4' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 .52 0 0 0 0 .22 0 0 0 0 .03 .7 0 0 0 -.2'/%3E%3C/filter%3E%3Crect width='800' height='800' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
 :root,
 [data-board-theme="brown"] {
   --sq-light: #f0d9b5;
@@ -35,18 +48,22 @@
 
 .board-stage {
   display: grid;
-  grid-template-columns: 32px 1fr;
-  gap: 4px;
+  grid-template-columns: 14px 1fr;
+  gap: 6px;
   align-items: stretch;
 }
 
-.board-stage.no-eval {
-  grid-template-columns: 32px 1fr;
-}
-
+/* Only the analysis board can switch the bar on and off: keep its place there so the board stays put. */
 .board-stage.no-eval .eval-bar {
   visibility: hidden;
-  pointer-events: none;
+}
+
+.lichess-main:not(.mode-analysis) .board-stage.no-eval {
+  grid-template-columns: 1fr;
+}
+
+.lichess-main:not(.mode-analysis) .board-stage.no-eval .eval-bar {
+  display: none;
 }
 
 @media (max-width: 759px) {
@@ -90,33 +107,13 @@
   transition: height 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* The bar is too slim for text; the score is printed in the engine header. */
 .eval-bar-label {
-  position: absolute;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 9px;
-  font-weight: 700;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  line-height: 1;
-  letter-spacing: -0.04em;
-  pointer-events: none;
-  padding: 2px 1px;
-  z-index: 3;
-  white-space: nowrap;
-}
-
-.eval-bar-label.is-top {
-  top: 4px;
-  color: #fff;
-}
-
-.eval-bar-label.is-bottom {
-  bottom: 4px;
-  color: #222;
+  display: none;
 }
 
 .makhos-board-shell {
+  position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
   user-select: none;
@@ -127,10 +124,8 @@
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: 2px;
   overflow: hidden;
-  border: none;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-box);
 }
 
 .makhos-grid {
@@ -148,11 +143,33 @@
 }
 
 .makhos-square.is-light {
-  background: var(--sq-light);
+  background-color: var(--sq-light);
 }
 
 .makhos-square.is-dark {
-  background: var(--sq-dark);
+  background-color: var(--sq-dark);
+}
+
+.makhos-square {
+  background-image: var(--sq-texture);
+  background-size: 800px 800px;
+}
+
+/* Shift the grain so neighbouring squares look like separate pieces of veneer. */
+.makhos-square:nth-child(3n + 1) {
+  background-position: -170px -240px;
+}
+
+.makhos-square:nth-child(5n + 2) {
+  background-position: -430px -90px;
+}
+
+.makhos-square:nth-child(7n + 3) {
+  background-position: -60px -520px;
+}
+
+.makhos-square:nth-child(4n + 1) {
+  background-position: -350px -640px;
 }
 
 /* Understated Thai 4–29 main diagonal tint & corner pip without clashing */
@@ -164,6 +181,12 @@
     transparent 2px
   );
   box-shadow: inset 0 0 0 1px rgba(240, 200, 120, 0.2);
+}
+
+/* On wood the diagonal is only a slightly darker plank. */
+[data-board-theme="wood"] .makhos-square.is-dark.is-main-diag {
+  background-image: var(--sq-texture);
+  box-shadow: none;
 }
 
 .makhos-square.is-last-move::after {
@@ -212,6 +235,38 @@
   line-height: 1;
   pointer-events: none;
   z-index: 2;
+}
+
+/* Numbers around the board: only squares on the right and bottom edges are labelled. */
+.edge-num {
+  position: absolute;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  pointer-events: none;
+}
+
+.edge-num.is-right {
+  left: calc(100% + 4px);
+  top: calc((var(--i) + 0.5) * 12.5%);
+  transform: translateY(-50%);
+}
+
+.edge-num.is-bottom {
+  top: calc(100% + 4px);
+  left: calc((var(--i) + 0.5) * 12.5%);
+  transform: translateX(-50%);
+}
+
+.board-area:has(.has-edge-numbers) {
+  padding-bottom: 14px;
+}
+
+@media (max-width: 759px) {
+  .board-area:has(.has-edge-numbers) {
+    padding-right: 14px;
+  }
 }
 
 .move-dot {
@@ -285,4 +340,43 @@
   height: 100%;
   pointer-events: none;
   z-index: 5;
+}
+
+/* Extra board themes */
+[data-board-theme="purple"] {
+  --sq-light: #d9cfe3;
+  --sq-dark: #8a6fa6;
+  --sq-dark-diag: #7b6097;
+  --sq-coord-on-dark: rgba(240, 232, 248, 0.92);
+}
+
+[data-board-theme="grey"] {
+  --sq-light: #dcdcdc;
+  --sq-dark: #8d8d8d;
+  --sq-dark-diag: #808080;
+  --sq-coord-on-dark: rgba(245, 245, 245, 0.92);
+}
+
+/* Flat / outline piece sets render without the heavy drop shadow */
+.makhos-piece .piece-svg.is-flat {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+}
+
+/* Premove: lichess-style blue tint on the queued squares */
+.makhos-square.is-premove::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 30, 85, 0.5);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.makhos-board.is-premovable .makhos-square {
+  cursor: pointer;
+}
+
+/* The angled discs carry their own depth. */
+.makhos-piece .piece-svg.is-disc {
+  filter: none;
 }
