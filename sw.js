@@ -1,12 +1,12 @@
 /* Limakhos service worker: offline play against the computer.
  * The placeholders below are filled in by scripts/pwa.mjs at build time. */
-const VERSION = "9bac69e46b";
+const VERSION = "b9fe8c69d2";
 const CACHE = `limakhos-${VERSION}`;
 const PRECACHE = [
   "apple-touch-icon.png",
-  "assets/main-DJGgF5SB.js",
-  "assets/main-ZukZdSVq.css",
-  "assets/pages-D2lEwlJ8.css",
+  "assets/main-7WGuwcjS.js",
+  "assets/main-IUTenGOr.css",
+  "assets/pages-3rzJpHCq.css",
   "assets/worker-TBAs7abl.js",
   "favicon-32x32.png",
   "favicon.svg",
