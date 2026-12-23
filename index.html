@@ -1,24 +1,169 @@
 <!doctype html>
-<html lang="en" data-theme="dark" data-board-theme="brown">
+<html lang="th" data-theme="dark" data-board-theme="brown">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Limakhos — หมากฮอส 8 ตัว (Thai Draughts)</title>
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23262421' stroke='%23b58863' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%23161512' stroke='%23d59120' stroke-width='2.5'/%3E%3Cpath d='M18 40l3-15 11 7 11-7 3 15H18zm2 4h24v4H20v-4z' fill='%23f0d9b5'/%3E%3Ccircle cx='21' cy='22' r='2.5' fill='%23d59120'/%3E%3Ccircle cx='32' cy='18' r='2.8' fill='%23d59120'/%3E%3Ccircle cx='43' cy='22' r='2.5' fill='%23d59120'/%3E%3C/svg%3E"
+    <title>เล่นหมากฮอสออนไลน์ ฟรี — Limakhos | Thai Checkers (Makhos 8)</title>
+    <meta
+      name="description"
+      content="เล่นหมากฮอส 8 ตัวออนไลน์ฟรี กติกา TCA 2568 วิเคราะห์หมากด้วย AI กลหมากฮอส และเปิดหมาก 6 ทรง — Free Thai Draughts (Makhos 8) online &amp; offline."
     />
+    <link rel="canonical" href="https://boonyakorntanrattanakorn.github.io/limakhos-engine/" />
+    <meta name="theme-color" content="#161512" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Limakhos" />
+    <meta property="og:locale" content="th_TH" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:url" content="https://boonyakorntanrattanakorn.github.io/limakhos-engine/" />
+    <meta
+      property="og:title"
+      content="เล่นหมากฮอสออนไลน์ ฟรี — Limakhos | Thai Checkers (Makhos 8)"
+    />
+    <meta
+      property="og:description"
+      content="เล่นหมากฮอส 8 ตัวออนไลน์ฟรี กติกา TCA 2568 วิเคราะห์หมากด้วย AI กลหมากฮอส และเปิดหมาก 6 ทรง — Free Thai Draughts (Makhos 8) online &amp; offline."
+    />
+    <meta
+      property="og:image"
+      content="https://boonyakorntanrattanakorn.github.io/limakhos-engine/og-image.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Limakhos — กระดานหมากฮอส 8 ตัว (Thai Draughts)" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="เล่นหมากฮอสออนไลน์ ฟรี — Limakhos | Thai Checkers (Makhos 8)"
+    />
+    <meta
+      name="twitter:description"
+      content="เล่นหมากฮอส 8 ตัวออนไลน์ฟรี กติกา TCA 2568 วิเคราะห์หมากด้วย AI กลหมากฮอส และเปิดหมาก 6 ทรง — Free Thai Draughts (Makhos 8) online &amp; offline."
+    />
+    <meta
+      name="twitter:image"
+      content="https://boonyakorntanrattanakorn.github.io/limakhos-engine/og-image.png"
+    />
+    <link rel="icon" type="image/svg+xml" href="/limakhos-engine/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/limakhos-engine/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/limakhos-engine/apple-touch-icon.png" />
+    <link rel="manifest" href="/limakhos-engine/manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Limakhos" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700&family=Noto+Sans:wght@400;600;700&family=Roboto+Mono:wght@400;600;700&display=swap"
     />
-    <script type="module" crossorigin src="/limakhos/assets/index-C4qt7rOE.js"></script>
-    <link rel="stylesheet" crossorigin href="/limakhos/assets/index-B3BJMZua.css">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Limakhos — หมากฮอส 8 ตัว (Thai Draughts)",
+        "alternateName": ["หมากฮอส 8 ตัว", "Makhos 8", "Thai Checkers", "Thai Draughts"],
+        "url": "https://boonyakorntanrattanakorn.github.io/limakhos-engine/",
+        "applicationCategory": "Game",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript and WebAssembly",
+        "inLanguage": ["th", "en"],
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "THB"
+        },
+        "image": "https://boonyakorntanrattanakorn.github.io/limakhos-engine/og-image.png",
+        "description": "เล่นหมากฮอส 8 ตัวออนไลน์ฟรี กติกา TCA 2568 วิเคราะห์หมากด้วย AI กลหมากฮอส และเปิดหมาก 6 ทรง — Free Thai Draughts (Makhos 8) online & offline."
+      }
+    </script>
+    <style>
+      .seo-prejs-shell {
+        min-height: 100vh;
+        background: #161512;
+        color: #bababa;
+        font-family: "Noto Sans Thai", "Noto Sans", system-ui, sans-serif;
+        padding: 24px 16px 48px;
+      }
+      .seo-prejs-card {
+        max-width: 820px;
+        margin: 0 auto;
+        background: #262421;
+        border: 1px solid #3c3934;
+        border-radius: 4px;
+        padding: 24px;
+      }
+      .seo-prejs-card h1 {
+        margin: 0 0 12px;
+        color: #ececec;
+        font-size: 26px;
+        line-height: 1.3;
+      }
+      .seo-prejs-card p {
+        margin: 0 0 12px;
+        line-height: 1.65;
+      }
+      .seo-prejs-card ul {
+        margin: 12px 0 18px;
+        padding-left: 20px;
+      }
+      .seo-prejs-card li {
+        margin-bottom: 6px;
+      }
+      .seo-prejs-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .seo-prejs-links a {
+        display: inline-block;
+        padding: 7px 12px;
+        border-radius: 4px;
+        background: #1e1d1b;
+        border: 1px solid #3c3934;
+        color: #3692e7;
+        font-weight: 600;
+        text-decoration: none;
+      }
+    </style>
+    <script type="module" crossorigin src="/limakhos-engine/assets/main-DJGgF5SB.js"></script>
+    <link rel="stylesheet" crossorigin href="/limakhos-engine/assets/main-ZukZdSVq.css">
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <main class="seo-prejs-shell">
+        <article class="seo-prejs-card">
+          <h1>เล่นหมากฮอสออนไลน์ ฟรี — Limakhos (หมากฮอส 8 ตัว / Thai Draughts)</h1>
+          <p>
+            <strong>Limakhos</strong> คือแพลตฟอร์มเล่นและศึกษา<strong>หมากฮอส 8 ตัว</strong> (Makhos 8 / Thai Checkers)
+            ฟรีบนเว็บเบราว์เซอร์ที่ยึดกติกาอย่างเป็นทางการของสมาคมกีฬาหมากรุกสากลแห่งประเทศไทย พ.ศ. 2568 (TCA 2025)
+            อย่างครบถ้วน พร้อมระบบวิเคราะห์หมากความเร็วสูงด้วยเอนจิน Rust + WebAssembly ที่ทำงานบนเครื่องคุณได้ทันทีแม้ไม่มีอินเทอร์เน็ต
+          </p>
+          <p>
+            Limakhos is a fast, rule-accurate Thai Draughts (Makhos 8) web platform featuring TCA 2025 tournament rules,
+            multi-PV local WebAssembly analysis, AI opponents (Levels 1–8), interactive basics lessons, Kon Makhos tactical puzzles,
+            a 6-formation Thai opening explorer, and real-time online multiplayer.
+          </p>
+          <p>
+            ผู้เล่นสามารถฝึกฝนตั้งแต่พื้นฐานการเดินเบี้ย กฎบังคับกิน ฮอสหยุดหลังตัวกิน การหักศอก 180°
+            ไปจนถึงกลหมากฮอสและรูปเปิดหมากมาตรฐานไทยครบทั้ง 6 ทรง หรือสร้างห้องชวนเพื่อนเล่นออนไลน์ได้ทันที
+          </p>
+          <ul>
+            <li><strong>กติกา TCA 2568 แท้ 100%:</strong> กระดาน 1–32, เส้นทแยงหลัก 4–29, บังคับกินไม่บังคับกินมากที่สุด, ฮอสหยุดหลังตัวกิน, เข้าฮอสจบตาเดิน และกฎเสมอ 16 ตาเดิน</li>
+            <li><strong>วิเคราะห์ด้วย AI &amp; เล่นกับบอท (Levels 1–8):</strong> แสดง Multi-PV, Eval Bar, ลูกศรแนะนำตาเดิน และรองรับ FEN / PDN</li>
+            <li><strong>คลังศึกษาหมากฮอสครบวงจร:</strong> 6 บทพื้นฐาน, 4 บทฝึกซ้อมปิดเกม, 14 กลหมากฮอส (กลหมากฮอส) และคลังเปิดหมาก 6 ทรง (24 สาย)</li>
+            <li><strong>เล่น 2 คน &amp; ออนไลน์:</strong> เล่นบนเครื่องเดียวกันหรือชวนเพื่อนผ่านลิงก์ห้อง พร้อมนาฬิกา 12+5, 5+3, 3+2</li>
+          </ul>
+          <nav class="seo-prejs-links" aria-label="หมวดเนื้อหาและการเข้าเล่น">
+            <a href="/limakhos-engine/?mode=ai">เล่นกับบอท AI / Play vs AI</a>
+            <a href="/limakhos-engine/rules/">กติกาหมากฮอส 2568 / Rules</a>
+            <a href="/limakhos-engine/learn/">วิธีเล่น 6 บท / Learn</a>
+            <a href="/limakhos-engine/puzzles/">กลหมากฮอส / Puzzles</a>
+            <a href="/limakhos-engine/openings/">เปิดหมาก 6 ทรง / Openings</a>
+          </nav>
+        </article>
+      </main>
+    </div>
   </body>
 </html>
