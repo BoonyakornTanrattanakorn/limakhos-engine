@@ -865,6 +865,7 @@ class LimakhosApp {
     const t = this.t();
     const preservedIoValue = this.ioTextarea?.value ?? "";
     const boardLabelMap: Record<BoardTheme, string> = {
+      wood: t.boardWood,
       brown: t.boardBrown,
       blue: t.boardBlue,
       green: t.boardGreen,
@@ -873,6 +874,7 @@ class LimakhosApp {
       grey: t.boardGrey,
     };
     const pieceLabelMap: Record<PieceSet, string> = {
+      disc: t.pieceDisc,
       classic: t.pieceClassic,
       flat: t.pieceFlat,
       outline: t.pieceOutline,
@@ -892,7 +894,6 @@ class LimakhosApp {
           </button>`;
     const navGroup = (
       group: NavMenuGroup,
-      icon: string,
       label: string,
       active: boolean,
       items: string[],
@@ -905,9 +906,7 @@ class LimakhosApp {
           aria-expanded="${this.openNavMenu === group}"
           aria-haspopup="true"
         >
-          ${icon}
           <span>${escapeHtml(label)}</span>
-          ${ICONS.chevronDown}
         </button>
         <div class="nav-dropdown" role="menu">${items.join("")}</div>
       </div>`;
@@ -915,7 +914,6 @@ class LimakhosApp {
     const navHtml = [
       navGroup(
         "play",
-        ICONS.play,
         t.navPlay,
         this.mode === "home" || this.mode === "ai" || this.mode === "online" || this.mode === "local",
         [
@@ -925,23 +923,23 @@ class LimakhosApp {
           navItem('data-nav-mode="local"', ICONS.local, t.modeLocal, this.mode === "local"),
         ],
       ),
-      navGroup("puzzles", ICONS.puzzles, t.navPuzzles, this.mode === "trainer" || this.mode === "puzzles", [
+      navGroup("puzzles", t.navPuzzles, this.mode === "trainer" || this.mode === "puzzles", [
         navItem('data-nav-mode="trainer"', ICONS.trainer, t.modeTrainer, this.mode === "trainer"),
         navItem('data-nav-mode="puzzles"', ICONS.puzzles, t.modePuzzles, this.mode === "puzzles"),
       ]),
-      navGroup("learn", ICONS.basics, t.navLearn, this.mode === "basics" || this.mode === "practice", [
+      navGroup("learn", t.navLearn, this.mode === "basics" || this.mode === "practice", [
         navItem('data-nav-mode="basics"', ICONS.basics, t.modeBasics, this.mode === "basics"),
         navItem('data-nav-mode="practice"', ICONS.practice, t.modePractice, this.mode === "practice"),
       ]),
-      navGroup("tools", ICONS.tools, t.navTools, isToolMode, [
+      navGroup("community", t.navCommunity, this.mode === "profile", [
+        navItem('data-nav-mode="profile"', ICONS.user, t.modeProfile, this.mode === "profile"),
+        navItem('data-nav-action="leaderboard"', ICONS.trophy, t.modeLeaderboard, false),
+      ]),
+      navGroup("tools", t.navTools, isToolMode, [
         navItem('data-nav-tool="analysis"', ICONS.analysis, t.toolAnalysisBoard, isToolMode && this.activeToolItem === "analysis"),
         navItem('data-nav-tool="opening"', ICONS.book, t.toolOpeningExplorer, isToolMode && this.activeToolItem === "opening"),
         navItem('data-nav-tool="import"', ICONS.import, t.toolImportGame, isToolMode && this.activeToolItem === "import"),
         navItem('data-nav-tool="review"', ICONS.review, t.reviewToolItem, this.reviewActive),
-      ]),
-      navGroup("community", ICONS.user, t.navCommunity, this.mode === "profile", [
-        navItem('data-nav-mode="profile"', ICONS.user, t.modeProfile, this.mode === "profile"),
-        navItem('data-nav-action="leaderboard"', ICONS.trophy, t.modeLeaderboard, false),
       ]),
     ].join("");
 
@@ -955,8 +953,7 @@ class LimakhosApp {
         <div class="site-header-inner">
           <button type="button" class="site-brand" aria-label="${t.appTitle}" data-nav-mode="home">
             ${ICONS.logo}
-            <span class="site-brand-title">limakhos</span>
-            <span class="site-brand-sub">8</span>
+            <span class="site-brand-title">Limakhos</span>
           </button>
 
           <nav class="site-nav" aria-label="Modes">
@@ -1128,6 +1125,16 @@ class LimakhosApp {
                     ></button>
                   </div>
                   <div class="theme-toggle-row">
+                    <span>${t.edgeNumbersToggle}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked="${this.prefs.edgeNumbers}"
+                      class="li-switch ${this.prefs.edgeNumbers ? "is-on" : ""}"
+                      id="btn-edge-nums"
+                    ></button>
+                  </div>
+                  <div class="theme-toggle-row">
                     <span>${t.mainDiagToggle}</span>
                     <button
                       type="button"
@@ -1155,7 +1162,7 @@ class LimakhosApp {
       </header>`;
 
     const boardMainHtml = `
-      <main class="lichess-main">
+      <main class="lichess-main mode-${this.mode}">
         <aside class="col-left">
           <div class="li-box">
             <div class="li-box-header">
@@ -1397,10 +1404,10 @@ class LimakhosApp {
     return boardMainHtml;
   }
 
-  /** Mount the decorative start-position board on the home page (or a detached board for the profile). */
+  /** Home and profile show no board, but the app expects one: keep a detached one. */
   private mountPageMode(): void {
     if (this.board) this.board.destroy();
-    const mount = this.root.querySelector<HTMLElement>("#home-board") ?? document.createElement("div");
+    const mount = document.createElement("div");
     this.lastShown = null;
     this.board = new MakhosBoard(
       mount,
@@ -1869,6 +1876,7 @@ class LimakhosApp {
       ["#btn-highlight", this.prefs.highlightLastMove],
       ["#btn-legal", this.prefs.showLegalMoves],
       ["#btn-premove", this.prefs.premove],
+      ["#btn-edge-nums", this.prefs.edgeNumbers],
     ];
     for (const [sel, on] of switches) {
       const el = this.root.querySelector<HTMLButtonElement>(sel);
@@ -2094,6 +2102,12 @@ class LimakhosApp {
 
     this.root.querySelector("#btn-nums")?.addEventListener("click", () => {
       this.updatePrefs({ showNumbers: !this.showNumbers });
+      this.syncSettingsPopover();
+      this.syncBoard();
+    });
+
+    this.root.querySelector("#btn-edge-nums")?.addEventListener("click", () => {
+      this.updatePrefs({ edgeNumbers: !this.prefs.edgeNumbers });
       this.syncSettingsPopover();
       this.syncBoard();
     });
@@ -3259,7 +3273,9 @@ class LimakhosApp {
       lobby = await this.online.lobby(this.authToken);
     } catch (err) {
       this.onlineError =
-        err instanceof OnlineApiError && err.status < 500 ? err.message : this.t().onlineOfflineError;
+        err instanceof OnlineApiError && err.status < 500 && !isMissingBackend(err)
+          ? err.message
+          : this.t().onlineOfflineError;
       this.renderOnlinePanel();
       return;
     }
@@ -3398,7 +3414,7 @@ class LimakhosApp {
       this.joinOnlineRoom(resp.room.id, "player");
     } catch (err) {
       this.onlineError =
-        err instanceof TypeError
+        err instanceof TypeError || isMissingBackend(err)
           ? this.t().onlineOfflineError
           : err instanceof Error
             ? err.message
@@ -3650,10 +3666,11 @@ class LimakhosApp {
 
   private boardViewPrefs(): Pick<
     BoardState,
-    "pieceSet" | "highlightLastMove" | "showLegalMoves" | "animationMs"
+    "pieceSet" | "edgeNumbers" | "highlightLastMove" | "showLegalMoves" | "animationMs"
   > {
     return {
       pieceSet: this.prefs.pieceSet,
+      edgeNumbers: this.prefs.edgeNumbers,
       highlightLastMove: this.prefs.highlightLastMove,
       showLegalMoves: this.prefs.showLegalMoves,
       animationMs: ANIMATION_MS[this.prefs.animation],
@@ -6464,6 +6481,11 @@ class LimakhosApp {
 }
 
 /** Register the service worker (production builds only) so the site works offline. */
+/** A static host with no backend (GitHub Pages) answers API calls with 404 or 405. */
+function isMissingBackend(err: unknown): boolean {
+  return err instanceof OnlineApiError && (err.status === 404 || err.status === 405);
+}
+
 function registerServiceWorker(onFirstInstall: () => void): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   window.addEventListener("load", () => {

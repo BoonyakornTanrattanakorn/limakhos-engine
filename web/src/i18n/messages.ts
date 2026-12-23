@@ -28,6 +28,7 @@ export interface Messages {
   newGame: string;
   flipBoard: string;
   numbersToggle: string;
+  edgeNumbersToggle: string;
   mainDiagToggle: string;
   undo: string;
   resign: string;
@@ -136,6 +137,7 @@ export interface Messages {
   boardBrown: string;
   boardBlue: string;
   boardGreen: string;
+  boardWood: string;
   boardWalnut: string;
   navHome: string;
   navPuzzles: string;
@@ -166,6 +168,8 @@ export interface Messages {
   homeNoGames: string;
   homeAllGames: string;
   homeToolsCard: string;
+  homeRulesLink: string;
+  homeOpeningsLink: string;
   homeTagline: string;
   profileTitle: string;
   profileSubtitle: string;
@@ -213,6 +217,7 @@ export interface Messages {
   boardPurple: string;
   boardGrey: string;
   pieceSetTitle: string;
+  pieceDisc: string;
   pieceClassic: string;
   pieceFlat: string;
   pieceOutline: string;
@@ -345,6 +350,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     newGame: "New Game",
     flipBoard: "Flip",
     numbersToggle: "1–32",
+    edgeNumbersToggle: "Numbers around the board",
     mainDiagToggle: "4–29",
     undo: "Undo",
     resign: "Resign",
@@ -453,6 +459,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardBrown: "Classic Brown",
     boardBlue: "Lichess Blue",
     boardGreen: "Tournament Green",
+    boardWood: "Wood",
     boardWalnut: "Thai Walnut",
     navHome: "Home",
     navPuzzles: "PUZZLES",
@@ -483,6 +490,8 @@ export const MESSAGES: Record<Locale, Messages> = {
     homeNoGames: "No games yet. Play the computer to start your history.",
     homeAllGames: "All games",
     homeToolsCard: "Tools",
+    homeRulesLink: "Rules",
+    homeOpeningsLink: "Openings",
     homeTagline: "Free Thai draughts (Makhos 8) — TCA 2025 rules, analysis and puzzles",
     profileTitle: "My profile",
     profileSubtitle: "Saved only in this browser",
@@ -530,6 +539,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardPurple: "Purple",
     boardGrey: "Grey",
     pieceSetTitle: "Piece set",
+    pieceDisc: "3D discs",
     pieceClassic: "Classic",
     pieceFlat: "Flat",
     pieceOutline: "Outline",
@@ -682,6 +692,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     newGame: "เริ่มเกมใหม่",
     flipBoard: "กลับกระดาน",
     numbersToggle: "เลข 1–32",
+    edgeNumbersToggle: "เลขไว้รอบกระดาน",
     mainDiagToggle: "แกน 4–29",
     undo: "ย้อนกลับ",
     resign: "ยอมแพ้",
@@ -790,6 +801,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardBrown: "น้ำตาลคลาสสิก",
     boardBlue: "ฟ้าคลาสสิก",
     boardGreen: "เขียวทัวร์นาเมนต์",
+    boardWood: "ไม้",
     boardWalnut: "ไม้วอลนัตไทย",
     navHome: "หน้าแรก",
     navPuzzles: "กลหมากฮอส",
@@ -820,6 +832,8 @@ export const MESSAGES: Record<Locale, Messages> = {
     homeNoGames: "ยังไม่มีเกม เริ่มเล่นกับคอมพิวเตอร์เพื่อบันทึกประวัติ",
     homeAllGames: "ดูทั้งหมด",
     homeToolsCard: "เครื่องมือ",
+    homeRulesLink: "กติกา",
+    homeOpeningsLink: "เปิดหมาก",
     homeTagline: "หมากฮอส 8 ตัว ฟรี — กติกา TCA 2568 วิเคราะห์หมาก และกลหมากฮอส",
     profileTitle: "โปรไฟล์ของฉัน",
     profileSubtitle: "บันทึกไว้ในเบราว์เซอร์นี้เท่านั้น",
@@ -867,6 +881,7 @@ export const MESSAGES: Record<Locale, Messages> = {
     boardPurple: "ม่วง",
     boardGrey: "เทา",
     pieceSetTitle: "ชุดตัวหมาก",
+    pieceDisc: "สามมิติ",
     pieceClassic: "คลาสสิก",
     pieceFlat: "เรียบ",
     pieceOutline: "เส้นขอบ",

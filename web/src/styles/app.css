@@ -2,7 +2,7 @@
 [data-theme="dark"] {
   --bg-page: #161512;
   --bg-header: #161512;
-  --bg-page-grad: linear-gradient(to bottom, #262421 0%, #161512 140px);
+  --bg-page-grad: linear-gradient(to bottom, #2e2a24 0%, #161512 116px);
   --bg-box: #262421;
   --bg-box-alt: #2c2a27;
   --bg-recessed: #1e1d1b;
@@ -16,6 +16,12 @@
   --accent: #3692e7;
   --accent-hover: #4ea1ee;
   --accent-bg: rgba(54, 146, 231, 0.18);
+  --orange: #d85000;
+  --metal: linear-gradient(to bottom, #3a3733, #302e2b);
+  --metal-hover: linear-gradient(to bottom, #45423d, #393632);
+  --metal-text: #bababa;
+  --current-move: rgba(54, 146, 231, 0.28);
+  --shadow-metal: 0 1px 0 rgba(0, 0, 0, 0.6);
   --green: #629924;
   --green-hover: #70ae2a;
   --green-bg: rgba(98, 153, 36, 0.18);
@@ -33,16 +39,17 @@
     0 1px 5px 0 rgba(0, 0, 0, 0.12);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.55);
   --radius: 3px;
-  --board-max: min(74vh, 640px);
+  --board-max: min(calc(100vh - 170px), 760px);
   --font-ui: "Noto Sans", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
+  --font-light: "Roboto", "Noto Sans Thai", "Noto Sans", sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   color-scheme: dark;
 }
 
 [data-theme="light"] {
   --bg-page: #edebe9;
-  --bg-page-grad: linear-gradient(to bottom, #e2dfdc 0%, #edebe9 140px);
+  --bg-page-grad: linear-gradient(to bottom, #dbd7d1 0%, #edebe9 116px);
   --bg-header: #edebe9;
   --bg-box: #ffffff;
   --bg-box-alt: #f7f6f5;
@@ -54,13 +61,21 @@
   --text: #4d4d4d;
   --text-strong: #1f1f1f;
   --text-muted: #787878;
+  --accent: #1b78d0;
+  --accent-hover: #155fa5;
+  --accent-bg: rgba(27, 120, 208, 0.12);
+  --green-hover: #55851f;
+  --metal: linear-gradient(to bottom, #f6f6f6, #ececec);
+  --metal-hover: linear-gradient(to bottom, #fbfbfb, #f2f2f2);
+  --metal-text: #666;
+  --current-move: #cfe3f6;
+  --shadow-metal: 0 1px 0 #fff;
   --clock-bg: #f7f6f5;
   --clock-text: #4d4d4d;
   --clock-running-bg: #d9ecbf;
   --clock-running-text: #22380c;
   --clock-low-bg: #f4c7c7;
   --clock-low-text: #7a1313;
-  --shadow-box: 0 1px 2px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.05);
   --shadow-popover: 0 10px 26px rgba(0, 0, 0, 0.16);
   color-scheme: light;
 }
@@ -131,9 +146,8 @@ button {
    ========================================================================== */
 
 .site-header {
-  height: 56px;
+  height: 60px;
   background: transparent;
-  border-bottom: 1px solid var(--border-subtle);
   position: relative;
   z-index: 40;
 }
@@ -145,7 +159,6 @@ button {
   padding: 0 16px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
 }
 
@@ -160,20 +173,11 @@ button {
 }
 
 .site-brand-title {
-  font-size: 1.35rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-family: var(--font-ui);
+  font-size: 1.95rem;
+  font-weight: 300;
   line-height: 1;
-  color: var(--text-strong);
-}
-
-.site-brand-sub {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  margin-left: 1px;
-  align-self: flex-end;
-  padding-bottom: 2px;
+  color: var(--text);
 }
 
 .site-nav {
@@ -195,49 +199,26 @@ button {
 .site-nav-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   height: 100%;
   padding: 0 11px;
   background: transparent;
   border: none;
-  border-bottom: 2px solid transparent;
   color: var(--text);
-  font-size: 0.84rem;
-  font-weight: 600;
+  font-size: 0.95rem;
+  font-weight: 400;
   text-transform: uppercase;
-  letter-spacing: 0.02em;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .site-nav-btn:hover,
-.nav-group.is-open > .site-nav-btn {
-  background: var(--bg-hover);
-  color: var(--text-strong);
-}
-
 .site-nav-btn.is-active {
   color: var(--text-strong);
-  border-bottom-color: var(--accent);
 }
 
-.site-nav-btn .li-icon {
-  opacity: 0.85;
-}
-
-.site-nav-btn.is-active .li-icon {
+.nav-group.is-open > .site-nav-btn {
+  background: var(--bg-box);
   color: var(--accent);
-  opacity: 1;
-}
-
-.site-nav-btn .li-chevron {
-  opacity: 0.6;
-  transition: transform 140ms ease, opacity 140ms ease;
-}
-
-.nav-group.is-open > .site-nav-btn .li-chevron {
-  transform: rotate(180deg);
-  opacity: 1;
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 
 .nav-dropdown {
@@ -248,9 +229,7 @@ button {
   max-width: calc(100vw - 16px);
   padding: 4px 0;
   background: var(--bg-box);
-  border: 1px solid var(--border);
-  border-top: 2px solid var(--accent);
-  border-radius: 0 0 var(--radius) var(--radius);
+  border-radius: 0 var(--radius) var(--radius) var(--radius);
   box-shadow: var(--shadow-popover);
   z-index: 90;
   display: none;
@@ -266,13 +245,12 @@ button {
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 9px 14px;
+  padding: 10px 14px;
   background: transparent;
   border: none;
-  border-left: 3px solid transparent;
   color: var(--text);
-  font-size: 0.84rem;
-  font-weight: 600;
+  font-size: 0.95rem;
+  font-weight: 400;
   text-align: left;
   white-space: nowrap;
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
@@ -284,8 +262,8 @@ button {
 
 .nav-dropdown-item:hover,
 .nav-dropdown-item:focus-visible {
-  background: var(--bg-hover);
-  color: var(--text-strong);
+  background: var(--accent);
+  color: #ffffff;
   outline: none;
 }
 
@@ -294,15 +272,8 @@ button {
   opacity: 1;
 }
 
-.nav-dropdown-item.is-active {
-  background: var(--accent-bg);
-  border-left-color: var(--accent);
-  color: var(--text-strong);
-}
-
-.nav-dropdown-item.is-active .li-icon {
+.nav-dropdown-item.is-active:not(:hover, :focus-visible) {
   color: var(--accent);
-  opacity: 1;
 }
 
 .site-utils {
@@ -310,6 +281,7 @@ button {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .icon-btn {
@@ -338,19 +310,19 @@ button {
   justify-content: center;
   height: 30px;
   padding: 0 9px;
-  background: var(--bg-box);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: none;
   border-radius: var(--radius);
-  color: var(--text-strong);
-  font-size: 0.76rem;
-  font-weight: 700;
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 400;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.locale-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent);
+.locale-btn:hover,
+.user-chip:hover {
+  color: var(--accent-hover);
 }
 
 .user-chip {
@@ -359,12 +331,12 @@ button {
   gap: 6px;
   height: 30px;
   padding: 0 10px;
-  background: var(--bg-box);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: none;
   border-radius: var(--radius);
-  color: var(--text-strong);
-  font-size: 0.8rem;
-  font-weight: 600;
+  color: var(--accent);
+  font-size: 0.95rem;
+  font-weight: 400;
   max-width: 170px;
 }
 
@@ -516,13 +488,13 @@ button {
    ========================================================================== */
 
 .lichess-main {
-  max-width: 1420px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 12px 16px 28px;
+  padding: 0 16px 28px;
   display: grid;
-  grid-template-columns: 250px minmax(420px, var(--board-max)) 340px;
+  grid-template-columns: 256px minmax(420px, var(--board-max)) 330px;
   justify-content: center;
-  gap: 16px;
+  gap: 22px;
   align-items: start;
 }
 
@@ -584,7 +556,6 @@ button {
   background: var(--bg-box);
   border-radius: var(--radius);
   box-shadow: var(--shadow-box);
-  border: 1px solid var(--border-subtle);
   overflow: hidden;
 }
 
@@ -593,21 +564,20 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  background: var(--bg-box-alt);
+  padding: 9px 12px;
+  background: var(--metal);
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .li-box-title {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.95rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
+  color: var(--metal-text);
+  text-shadow: var(--shadow-metal);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 
 .li-box-body {
@@ -617,7 +587,7 @@ button {
 .li-tabs {
   display: flex;
   align-items: stretch;
-  background: var(--bg-box-alt);
+  background: var(--metal);
   border-bottom: 1px solid var(--border-subtle);
   overflow-x: auto;
 }
@@ -645,8 +615,8 @@ button {
 }
 
 .li-tab.is-active {
-  color: var(--text-strong);
-  border-bottom-color: var(--accent);
+  color: var(--orange);
+  border-bottom-color: var(--orange);
 }
 
 /* ==========================================================================
@@ -669,19 +639,16 @@ button {
   gap: 10px;
   height: 48px;
   flex-shrink: 0;
-  padding: 0 10px;
-  background: var(--bg-box-alt);
-  border: 1px solid var(--border-subtle);
+  padding: 0 12px;
+  background: var(--bg-box);
 }
 
 .player-strip.is-top {
   border-radius: var(--radius) var(--radius) 0 0;
-  border-bottom: none;
 }
 
 .player-strip.is-bottom {
   border-radius: 0 0 var(--radius) var(--radius);
-  border-top: none;
 }
 
 .player-info {
@@ -698,9 +665,9 @@ button {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  font-weight: 700;
-  font-size: 0.9rem;
-  color: var(--text-strong);
+  font-weight: 400;
+  font-size: 1.15rem;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -728,13 +695,13 @@ button {
 }
 
 .color-dot.is-light {
-  background: #f0d9b5;
-  border-color: #b58863;
+  background: #ffffff;
+  border-color: #777;
 }
 
 .color-dot.is-dark {
-  background: #2b2926;
-  border-color: #6b6760;
+  background: #111111;
+  border-color: #777;
 }
 
 .player-clock {
@@ -779,7 +746,6 @@ button {
 
 .tools-box {
   background: var(--bg-box);
-  border: 1px solid var(--border-subtle);
   border-radius: 0;
   box-shadow: none;
   flex: 1;
@@ -1080,9 +1046,9 @@ button {
 
 .moves-table {
   display: grid;
-  grid-template-columns: 38px 1fr 1fr;
-  font-family: var(--font-mono);
-  font-size: 0.84rem;
+  grid-template-columns: 52px 1fr 1fr;
+  font-family: var(--font-ui);
+  font-size: 1rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1092,16 +1058,14 @@ button {
   text-align: center;
   padding: 5px 4px;
   font-size: 0.76rem;
-  border-bottom: 1px solid var(--border-subtle);
   user-select: none;
 }
 
 .move-cell {
   background: transparent;
   border: none;
-  border-bottom: 1px solid var(--border-subtle);
   text-align: left;
-  padding: 5px 8px;
+  padding: 5px 10px;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -1110,13 +1074,13 @@ button {
 }
 
 .move-cell:hover {
-  background: var(--bg-hover);
-  color: var(--text-strong);
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .move-cell.is-current {
-  background: var(--accent-bg);
-  color: var(--accent);
+  background: var(--current-move);
+  color: var(--text-strong);
   font-weight: 700;
 }
 
@@ -1133,9 +1097,8 @@ button {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   background: var(--bg-box-alt);
-  border-top: 1px solid var(--border-subtle);
-  border-bottom: 1px solid var(--border-subtle);
-  height: 36px;
+  box-shadow: var(--shadow-box);
+  height: 38px;
   flex-shrink: 0;
 }
 
@@ -1146,14 +1109,9 @@ button {
   height: 100%;
   background: transparent;
   border: none;
-  border-right: 1px solid var(--border-subtle);
   color: var(--text);
   padding: 0;
   transition: background-color 100ms ease, color 100ms ease;
-}
-
-.replay-bar button:last-child {
-  border-right: none;
 }
 
 .replay-bar button:hover:not(:disabled) {
@@ -1166,13 +1124,20 @@ button {
   cursor: not-allowed;
 }
 
+/* In a game the replay buttons sit above the moves; the analysis board keeps them below. */
+.lichess-main:not(.mode-analysis) .replay-bar {
+  order: -1;
+  position: relative;
+}
+
 /* Flush Lichess-Style 3-Column Action Bar */
 .action-bar {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  height: 44px;
+  height: 46px;
   flex-shrink: 0;
-  background: var(--bg-box-alt);
+  background: var(--bg-box);
+  border-top: 1px solid var(--border-subtle);
   padding: 0;
   gap: 0;
 }
@@ -1188,7 +1153,6 @@ button {
   padding: 0 6px;
   background: transparent;
   border: none;
-  border-right: 1px solid var(--border-subtle);
   border-radius: 0;
   color: var(--text);
   font-size: 0.78rem;
@@ -1197,10 +1161,6 @@ button {
   white-space: nowrap;
   overflow: hidden;
   transition: background-color 110ms ease, color 110ms ease;
-}
-
-.li-action-btn:last-child {
-  border-right: none;
 }
 
 .li-action-btn .li-icon {
@@ -1248,10 +1208,10 @@ button {
   justify-content: center;
   gap: 6px;
   padding: 6px 11px;
-  background: var(--bg-elevated);
+  background: var(--metal);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  color: var(--text-strong);
+  color: var(--text);
   font-size: 0.82rem;
   font-weight: 600;
   line-height: 1.25;
@@ -1259,8 +1219,8 @@ button {
 }
 
 .li-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--text-muted);
+  background: var(--metal-hover);
+  color: var(--text-strong);
 }
 
 .li-btn:disabled {
@@ -1433,18 +1393,13 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
-  background: var(--bg-box);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-box);
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: var(--text-strong);
+  padding: 2px;
+  font-size: 0.95rem;
+  color: var(--text);
 }
 
 .status-strip.is-over {
-  border-color: var(--green);
+  border-radius: var(--radius);
   background: var(--green-bg);
 }
 
@@ -1964,6 +1919,10 @@ button {
     height: auto;
   }
 
+  .site-brand-title {
+    font-size: 1.5rem;
+  }
+
   .site-header-inner {
     flex-wrap: wrap;
     padding: 6px 10px 0;
@@ -1974,7 +1933,7 @@ button {
     order: 3;
     width: 100%;
     height: 40px;
-    border-top: 1px solid var(--border-subtle);
+    justify-content: space-between;
     overflow: visible;
   }
 

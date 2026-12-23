@@ -98,7 +98,6 @@ function tileHtml(t: Messages, tc: LobbyTimeControl, disabled: boolean): string 
 function customTileHtml(t: Messages): string {
   return `
     <button type="button" class="lobby-tile is-custom" data-home-create>
-      <span class="lobby-tile-time">${ICONS.settings}</span>
       <span class="lobby-tile-cat">${t.homeCustom}</span>
     </button>`;
 }
@@ -124,7 +123,10 @@ export function renderRecentGamesHtml(
     .join("");
 }
 
-/** Markup of the lichess-style home lobby. The static board preview is mounted into `#home-board`. */
+/** Outline of a stacked draughts piece, drawn faintly behind the time-control grid. */
+const LOBBY_WATERMARK = `<svg class="lobby-watermark" viewBox="0 0 200 180" fill="none" stroke="currentColor" stroke-width="6" aria-hidden="true"><ellipse cx="100" cy="62" rx="90" ry="44"/><path d="M10 62v29c0 24 40 44 90 44s90-20 90-44V62M10 91v29c0 24 40 44 90 44s90-20 90-44V91"/></svg>`;
+
+/** Markup of the lidraughts-style home lobby. */
 export function renderHomeHtml(d: HomeViewData, locale: "th" | "en"): string {
   const { t, escape } = d;
   // "unknown" (not probed yet, e.g. a remembered pairing tab) keeps the tiles usable; starting a game reports failures.
@@ -168,66 +170,70 @@ export function renderHomeHtml(d: HomeViewData, locale: "th" | "en"): string {
         </div>`
       : "";
 
+  const tab = (id: HomeTab, label: string) =>
+    `<button type="button" role="tab" aria-selected="${d.tab === id}" class="home-tab ${d.tab === id ? "is-active" : ""}" data-home-tab="${id}">${escape(label)}</button>`;
+
   return `
     <main class="home-main">
-      <section class="home-lobby li-box">
-        <div class="li-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected="${d.tab === "pairing"}" class="li-tab ${d.tab === "pairing" ? "is-active" : ""}" data-home-tab="pairing">${ICONS.online}<span>${escape(t.homeQuickPairing)}</span></button>
-          <button type="button" role="tab" aria-selected="${d.tab === "computer"}" class="li-tab ${d.tab === "computer" ? "is-active" : ""}" data-home-tab="computer">${ICONS.ai}<span>${escape(t.homePlayComputer)}</span></button>
-        </div>
-        <div class="li-box-body home-lobby-body">
-          ${pairingNote}
-          ${computerOptions}
-          <div class="lobby-hint">${escape(t.homePickTime)}</div>
-          <div class="lobby-grid">${tiles}</div>
-        </div>
-      </section>
-
-      <section class="home-center">
-        <div class="home-board-wrap"><div id="home-board"></div></div>
-        <div class="home-tagline">${escape(t.homeTagline)}</div>
-      </section>
-
-      <aside class="home-side">
-        <div class="home-cta">
-          <button type="button" class="home-cta-btn" data-home-create>${ICONS.online}<span>${escape(t.homeCreateGame)}</span></button>
-          <button type="button" class="home-cta-btn" data-nav-mode="local">${ICONS.local}<span>${escape(t.homePlayFriend)}</span></button>
-          <button type="button" class="home-cta-btn" data-home-tab-cta="computer">${ICONS.ai}<span>${escape(t.homePlayComputerBtn)}</span></button>
-        </div>
-
-        <div class="li-box home-card">
-          <div class="li-box-header"><h2 class="li-box-title">${ICONS.trainer} <span>${escape(t.homePuzzleCard)}</span></h2></div>
-          <div class="li-box-body home-card-body">
-            <div class="home-stat"><strong>${Math.round(d.puzzleRating)}</strong><span>${escape(t.profilePuzzleRating)}${d.puzzlesPlayed > 0 ? ` • ${d.puzzlesPlayed} ${escape(t.profilePuzzlesPlayed)}` : ""}</span></div>
-            <button type="button" class="li-btn is-primary" data-nav-mode="trainer">${escape(t.homeStartTraining)}</button>
-          </div>
-        </div>
-
-        <div class="li-box home-card">
-          <div class="li-box-header"><h2 class="li-box-title">${ICONS.basics} <span>${escape(t.homeLearnCard)}</span></h2></div>
-          <div class="li-box-body home-card-body">
-            <div class="home-stat"><strong>${d.lessonsDone}/${d.lessonsTotal}</strong><span>${escape(t.homeLessonsDone)}</span></div>
-            <button type="button" class="li-btn" data-nav-mode="basics">${escape(t.homeContinueLearning)}</button>
-          </div>
-        </div>
-
-        <div class="li-box home-card">
-          <div class="li-box-header">
-            <h2 class="li-box-title">${ICONS.history} <span>${escape(t.homeRecentGames)}</span></h2>
-            <button type="button" class="home-link" data-nav-mode="profile">${escape(t.homeAllGames)}</button>
-          </div>
-          <div class="li-box-body home-games">${renderRecentGamesHtml(t, d.recent, locale, escape)}</div>
-        </div>
-
-        <div class="li-box home-card">
-          <div class="li-box-header"><h2 class="li-box-title">${ICONS.tools} <span>${escape(t.homeToolsCard)}</span></h2></div>
-          <div class="li-box-body home-tools">
-            <button type="button" class="li-btn is-sm" data-nav-tool="analysis">${ICONS.analysis}<span>${escape(t.toolAnalysisBoard)}</span></button>
-            <button type="button" class="li-btn is-sm" data-nav-tool="opening">${ICONS.book}<span>${escape(t.toolOpeningExplorer)}</span></button>
-            <button type="button" class="li-btn is-sm" data-nav-tool="import">${ICONS.import}<span>${escape(t.toolImportGame)}</span></button>
-          </div>
-        </div>
+      <aside class="home-about">
+        <p>${escape(t.homeTagline)}</p>
+        <nav class="home-links">
+          <a href="./rules/">${escape(t.homeRulesLink)}</a>
+          <a href="./learn/">${escape(t.homeLearnCard)}</a>
+          <a href="./puzzles/">${escape(t.homePuzzleCard)}</a>
+          <a href="./openings/">${escape(t.homeOpeningsLink)}</a>
+        </nav>
       </aside>
+
+      <section class="home-lobby">
+        <div class="home-tabs" role="tablist">
+          ${tab("computer", t.homePlayComputer)}
+          ${tab("pairing", t.homeQuickPairing)}
+        </div>
+        <div class="home-lobby-body">
+          ${pairingNote}
+          ${computerOptions ? `<div class="home-options">${computerOptions}</div>` : ""}
+          <div class="lobby-grid is-${d.tab}">${LOBBY_WATERMARK}${tiles}</div>
+        </div>
+      </section>
+
+      <aside class="home-cta">
+        <button type="button" class="home-cta-btn" data-home-create>${escape(t.homeCreateGame)}</button>
+        <button type="button" class="home-cta-btn" data-nav-mode="local">${escape(t.homePlayFriend)}</button>
+        <button type="button" class="home-cta-btn" data-home-tab-cta="computer">${escape(t.homePlayComputerBtn)}</button>
+      </aside>
+
+      <section class="home-under">
+        <div class="home-section">
+          <div class="home-section-bar">
+            <h2>${ICONS.history}<span>${escape(t.homeRecentGames)}</span></h2>
+            <button type="button" class="home-more" data-nav-mode="profile">${escape(t.homeAllGames)} »</button>
+          </div>
+          <div class="home-games">${renderRecentGamesHtml(t, d.recent, locale, escape)}</div>
+        </div>
+        <div class="home-section">
+          <div class="home-section-bar">
+            <h2>${ICONS.trainer}<span>${escape(t.homePuzzleCard)}</span></h2>
+            <button type="button" class="home-more" data-nav-mode="trainer">${escape(t.homeStartTraining)} »</button>
+          </div>
+          <p class="home-section-text"><strong>${Math.round(d.puzzleRating)}</strong> ${escape(t.profilePuzzleRating)}${d.puzzlesPlayed > 0 ? ` • ${d.puzzlesPlayed} ${escape(t.profilePuzzlesPlayed)}` : ""}</p>
+        </div>
+        <div class="home-section">
+          <div class="home-section-bar">
+            <h2>${ICONS.basics}<span>${escape(t.homeLearnCard)}</span></h2>
+            <button type="button" class="home-more" data-nav-mode="basics">${escape(t.homeContinueLearning)} »</button>
+          </div>
+          <p class="home-section-text"><strong>${d.lessonsDone}/${d.lessonsTotal}</strong> ${escape(t.homeLessonsDone)}</p>
+        </div>
+        <div class="home-section">
+          <div class="home-section-bar"><h2>${ICONS.tools}<span>${escape(t.homeToolsCard)}</span></h2></div>
+          <p class="home-section-text home-tools">
+            <button type="button" class="home-link" data-nav-tool="analysis">${escape(t.toolAnalysisBoard)}</button>
+            <button type="button" class="home-link" data-nav-tool="opening">${escape(t.toolOpeningExplorer)}</button>
+            <button type="button" class="home-link" data-nav-tool="import">${escape(t.toolImportGame)}</button>
+          </p>
+        </div>
+      </section>
     </main>
   `;
 }

@@ -31,6 +31,8 @@ export interface BoardState {
   hasCapture: boolean;
   orientation: Color;
   showNumbers: boolean;
+  /** Draw the numbers along the right and bottom edges instead of inside each square. */
+  edgeNumbers?: boolean;
   showMainDiagonal: boolean;
   interactive: boolean;
   lastMove?: { from: number; to: number; path?: number[] } | null;
@@ -80,6 +82,7 @@ export class MakhosBoard {
   private boardFrame: HTMLDivElement;
   private gridEl: HTMLDivElement;
   private piecesLayer: HTMLDivElement;
+  private coordsEl: HTMLDivElement;
   private svgLayer: SVGSVGElement;
   private state: BoardState;
   private onMove: OnMoveSelected;
@@ -129,7 +132,10 @@ export class MakhosBoard {
     this.svgLayer.setAttribute("viewBox", "0 0 800 800");
 
     this.boardFrame.append(this.gridEl, this.piecesLayer, this.svgLayer);
-    this.root.appendChild(this.boardFrame);
+    this.coordsEl = document.createElement("div");
+    this.coordsEl.className = "makhos-coords";
+    this.coordsEl.setAttribute("aria-hidden", "true");
+    this.root.append(this.boardFrame, this.coordsEl);
 
     this.gridEl.addEventListener("pointerdown", this.handleGridPointerDown);
     this.boardFrame.addEventListener("contextmenu", this.handleContextMenu);
@@ -490,6 +496,7 @@ export class MakhosBoard {
       !this.state.interactive && Boolean(this.state.premoveColor),
     );
     this.renderGrid();
+    this.renderEdgeNumbers();
     this.renderPieces();
     this.renderArrows();
   }
@@ -548,7 +555,7 @@ export class MakhosBoard {
             }
           }
 
-          if (this.state.showNumbers) {
+          if (this.state.showNumbers && !this.state.edgeNumbers) {
             const num = document.createElement("span");
             num.className = "sq-num";
             num.textContent = String(sq);
@@ -570,6 +577,25 @@ export class MakhosBoard {
 
         this.gridEl.appendChild(cell);
       }
+    }
+  }
+
+  private renderEdgeNumbers(): void {
+    const visible = this.state.showNumbers && Boolean(this.state.edgeNumbers);
+    this.root.classList.toggle("has-edge-numbers", visible);
+    this.coordsEl.innerHTML = "";
+    if (!visible) return;
+    const add = (sq: number | null, edge: "right" | "bottom", index: number) => {
+      if (sq === null) return;
+      const el = document.createElement("span");
+      el.className = `edge-num is-${edge}`;
+      el.style.setProperty("--i", String(index));
+      el.textContent = String(sq);
+      this.coordsEl.appendChild(el);
+    };
+    for (let i = 0; i < 8; i++) {
+      add(displayCellToSquare(i, 7, this.state.orientation), "right", i);
+      add(displayCellToSquare(7, i, this.state.orientation), "bottom", i);
     }
   }
 

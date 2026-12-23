@@ -3,9 +3,31 @@ import type { PieceSet } from "../ui/prefs";
 
 /** Render a piece SVG (`0 0 100 100`) in the requested piece set. */
 export function renderPieceSvg(color: Color, kind: PieceKind, set: PieceSet = "classic"): string {
+  if (set === "disc") return renderDiscPiece(color, kind);
   if (set === "flat") return renderFlatPiece(color, kind, false);
   if (set === "outline") return renderFlatPiece(color, kind, true);
   return renderClassicPiece(color, kind);
+}
+
+/** Discs seen at an angle: one for a man, two stacked with a crown on top for a king. */
+function renderDiscPiece(color: Color, kind: PieceKind): string {
+  const isLight = color === "light";
+  const id = `mk-disc-${color}-${kind}`;
+  const top = isLight ? "#ffffff" : "#050505";
+  const stroke = isLight ? "#4a4a4a" : "#8a8a8a";
+  const [left, mid, right] = isLight
+    ? ["#8f8f8f", "#ffffff", "#e4e4e4"]
+    : ["#000000", "#5c5c5c", "#161616"];
+  const disc = (cy: number, h: number) =>
+    `<path d="M4 ${cy}V${cy + h}A46 23 0 0 0 96 ${cy + h}V${cy}Z" fill="url(#${id})" stroke="${stroke}" stroke-width="1.6"/>
+     <ellipse cx="50" cy="${cy}" rx="46" ry="23" fill="${top}" stroke="${stroke}" stroke-width="1.6"/>`;
+  const crown = isLight ? "#c98a14" : "#f2c14e";
+  const body =
+    kind === "king"
+      ? `${disc(50, 15)}${disc(33, 15)}
+         <path d="M34 42L29 25L41 31L50 20L59 31L71 25L66 42Q50 46 34 42Z" fill="${crown}" stroke="${isLight ? "#7a520a" : "#3d2b07"}" stroke-width="1.6" stroke-linejoin="round"/>`
+      : disc(40, 18);
+  return `<svg class="piece-svg is-disc" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="${id}"><stop offset="0" stop-color="${left}"/><stop offset=".55" stop-color="${mid}"/><stop offset="1" stop-color="${right}"/></linearGradient></defs>${body}</svg>`;
 }
 
 /** Flat, Lidraughts-style discs: solid fill (or a bold outline) with a simple crown for kings. */

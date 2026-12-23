@@ -35,7 +35,7 @@
 
 .cg-slider {
   width: 100%;
-  accent-color: var(--green);
+  accent-color: var(--accent);
   height: 22px;
   margin: 0;
 }

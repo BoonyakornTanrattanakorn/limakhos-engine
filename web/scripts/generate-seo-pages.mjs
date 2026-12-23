@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const webRoot = resolve(here, "..");
 
-const SITE_URL = "https://boonyakorntanrattanakorn.github.io/limakhos";
+const SITE_URL = "https://boonyakorntanrattanakorn.github.io/limakhos-engine";
 const OG_IMAGE_URL = `${SITE_URL}/og-image.png`;
 const START_FEN = "W:W1,2,3,4,5,6,7,8:B25,26,27,28,29,30,31,32";
 
@@ -130,7 +130,7 @@ function renderBoardSvg(fenOrState, opts = {}) {
       const isMainDiag = isDark && highlightMainDiag && MAIN_DIAGONAL_SQUARES.has(sq);
 
       cells.push(
-        `<rect x="${x}" y="${y}" width="100" height="100" fill="${isDark ? "#b58863" : "#f0d9b5"}"/>`,
+        `<rect x="${x}" y="${y}" width="100" height="100" fill="${isDark ? "#b9743f" : "#e2c497"}"/>`,
       );
       if (isMainDiag) {
         cells.push(
@@ -139,7 +139,7 @@ function renderBoardSvg(fenOrState, opts = {}) {
       }
       if (isDark && showNumbers) {
         cells.push(
-          `<text x="${x + 8}" y="${y + 22}" font-family="Roboto Mono, monospace" font-size="18" font-weight="700" fill="rgba(22,21,18,0.68)">${sq}</text>`,
+          `<text x="${x + 8}" y="${y + 22}" font-family="Roboto Mono, monospace" font-size="18" font-weight="700" fill="rgba(255,238,214,0.92)">${sq}</text>`,
         );
       }
     }
@@ -185,7 +185,7 @@ function renderBoardSvg(fenOrState, opts = {}) {
   return `<svg class="diagram-svg" viewBox="0 0 800 800" role="img" aria-label="${escapeHtml(label)}">${cells.join("")}${piecesSvg.join("")}${arrowSvg}</svg>`;
 }
 
-const LOGO_SVG = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="10.25" fill="none" stroke="#d59120" stroke-width="1.8"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="#b58863" stroke-width="1.1"/><path d="M7.2 15.2l1.2-5.6 3.6 2.5 3.6-2.5 1.2 5.6H7.2zm.6 1.8h8.4" fill="none" stroke="#f0d9b5" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.2" cy="8.2" r="0.9" fill="#d59120"/><circle cx="12" cy="6.8" r="1" fill="#d59120"/><circle cx="15.8" cy="8.2" r="0.9" fill="#d59120"/></svg>`;
+const LOGO_SVG = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="10.25" fill="none" stroke="#d59120" stroke-width="1.8"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="#b58863" stroke-width="1.1"/><path d="M7.2 15.2l1.2-5.6 3.6 2.5 3.6-2.5 1.2 5.6H7.2zm.6 1.8h8.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.2" cy="8.2" r="0.9" fill="#d59120"/><circle cx="12" cy="6.8" r="1" fill="#d59120"/><circle cx="15.8" cy="8.2" r="0.9" fill="#d59120"/></svg>`;
 
 function renderPageShell({
   slug,
@@ -227,14 +227,20 @@ function renderPageShell({
     `<a href="${href}"${activeNav === id ? ' aria-current="page"' : ""}>${label}</a>`;
 
   return `<!doctype html>
-<html lang="th" data-theme="dark">
+<html lang="th" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${escapeHtml(title)}</title>
     <meta name="description" content="${escapeHtml(description)}" />
     <link rel="canonical" href="${canonical}" />
-    <meta name="theme-color" content="#161512" />
+    <script>
+      try {
+        var p = JSON.parse(localStorage.getItem("limakhos_ui_prefs_v2"));
+        if (p && p.uiTheme === "dark") document.documentElement.dataset.theme = "dark";
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#edebe9" />
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Limakhos" />
     <meta property="og:locale" content="th_TH" />
@@ -258,7 +264,7 @@ function renderPageShell({
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700&family=Noto+Sans:wght@400;600;700&family=Roboto+Mono:wght@400;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@300;400;600;700&family=Noto+Sans:wght@300;400;600;700&family=Roboto:wght@300;400&family=Roboto+Mono:wght@400;600;700&display=swap"
     />
     <link rel="stylesheet" href="/src/styles/pages.css" />
     <script type="application/ld+json">
@@ -270,8 +276,7 @@ ${breadcrumbJson}
       <div class="page-header-inner">
         <a class="brand-link" href="/">
           ${LOGO_SVG}
-          <span>limakhos</span>
-          <span class="brand-badge">8</span>
+          <span>Limakhos</span>
         </a>
         <nav class="page-nav" aria-label="Primary navigation">
           ${navLink("/", "home", "เล่นเกม / Play")}

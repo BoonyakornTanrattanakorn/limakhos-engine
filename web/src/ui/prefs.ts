@@ -1,8 +1,8 @@
 import type { Locale } from "../i18n/messages";
 
 export type UiTheme = "dark" | "light";
-export type BoardTheme = "brown" | "blue" | "green" | "walnut" | "purple" | "grey";
-export type PieceSet = "classic" | "flat" | "outline";
+export type BoardTheme = "wood" | "brown" | "blue" | "green" | "walnut" | "purple" | "grey";
+export type PieceSet = "disc" | "classic" | "flat" | "outline";
 export type AnimationSpeed = "off" | "fast" | "normal" | "slow";
 
 export interface UiPrefs {
@@ -10,6 +10,8 @@ export interface UiPrefs {
   boardTheme: BoardTheme;
   pieceSet: PieceSet;
   showNumbers: boolean;
+  /** Put the square numbers around the board instead of inside every square. */
+  edgeNumbers: boolean;
   showMainDiagonal: boolean;
   blackFirst: boolean;
   locale: Locale;
@@ -25,13 +27,16 @@ export interface UiPrefs {
   premove: boolean;
 }
 
-export const LS_UI_PREFS_KEY = "limakhos_ui_prefs_v1";
+export const LS_UI_PREFS_KEY = "limakhos_ui_prefs_v2";
+/** Pre-redesign key: still read once so sound, language etc. survive the new default look. */
+export const LS_UI_PREFS_KEY_V1 = "limakhos_ui_prefs_v1";
 
 export const BOARD_THEMES: ReadonlyArray<{
   id: BoardTheme;
   lightHex: string;
   darkHex: string;
 }> = [
+  { id: "wood", lightHex: "#e2c497", darkHex: "#b9743f" },
   { id: "brown", lightHex: "#f0d9b5", darkHex: "#b58863" },
   { id: "blue", lightHex: "#dee3e6", darkHex: "#8ca2ad" },
   { id: "green", lightHex: "#ffffdd", darkHex: "#86a666" },
@@ -40,7 +45,7 @@ export const BOARD_THEMES: ReadonlyArray<{
   { id: "grey", lightHex: "#dcdcdc", darkHex: "#8d8d8d" },
 ];
 
-export const PIECE_SETS: ReadonlyArray<PieceSet> = ["classic", "flat", "outline"];
+export const PIECE_SETS: ReadonlyArray<PieceSet> = ["disc", "classic", "flat", "outline"];
 
 /** Duration of the piece slide animation per speed setting (0 disables it). */
 export const ANIMATION_MS: Readonly<Record<AnimationSpeed, number>> = {
@@ -53,10 +58,11 @@ export const ANIMATION_MS: Readonly<Record<AnimationSpeed, number>> = {
 export const ANIMATION_SPEEDS: ReadonlyArray<AnimationSpeed> = ["off", "fast", "normal", "slow"];
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
-  uiTheme: "dark",
-  boardTheme: "brown",
-  pieceSet: "classic",
+  uiTheme: "light",
+  boardTheme: "wood",
+  pieceSet: "disc",
   showNumbers: true,
+  edgeNumbers: true,
   showMainDiagonal: true,
   blackFirst: false,
   locale: "th",
@@ -110,6 +116,7 @@ export function normalizePrefs(raw: Partial<Record<keyof UiPrefs, unknown>>): Ui
     boardTheme: isBoardTheme(raw.boardTheme) ? raw.boardTheme : d.boardTheme,
     pieceSet: isPieceSet(raw.pieceSet) ? raw.pieceSet : d.pieceSet,
     showNumbers: pickBool(raw.showNumbers, d.showNumbers),
+    edgeNumbers: pickBool(raw.edgeNumbers, d.edgeNumbers),
     showMainDiagonal: pickBool(raw.showMainDiagonal, d.showMainDiagonal),
     blackFirst: pickBool(raw.blackFirst, d.blackFirst),
     locale: isLocale(raw.locale) ? raw.locale : d.locale,
@@ -121,6 +128,18 @@ export function normalizePrefs(raw: Partial<Record<keyof UiPrefs, unknown>>): Ui
   };
 }
 
+/**
+ * Saved v1 prefs always contained every field, so a value equal to the old default says nothing
+ * about the player's taste: let those follow the new defaults and keep the rest.
+ */
+function migrateV1(raw: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...raw };
+  if (next.uiTheme === "dark") delete next.uiTheme;
+  if (next.boardTheme === "brown") delete next.boardTheme;
+  if (next.pieceSet === "classic") delete next.pieceSet;
+  return next;
+}
+
 export function loadUiPrefs(): UiPrefs {
   const storage = getStorage();
   if (!storage) {
@@ -128,8 +147,13 @@ export function loadUiPrefs(): UiPrefs {
   }
 
   let raw: string | null = null;
+  let isV1 = false;
   try {
     raw = storage.getItem(LS_UI_PREFS_KEY);
+    if (!raw) {
+      raw = storage.getItem(LS_UI_PREFS_KEY_V1);
+      isV1 = true;
+    }
   } catch {
     return { ...DEFAULT_UI_PREFS };
   }
@@ -143,7 +167,8 @@ export function loadUiPrefs(): UiPrefs {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { ...DEFAULT_UI_PREFS };
     }
-    return normalizePrefs(parsed as Record<string, unknown>);
+    const fields = parsed as Record<string, unknown>;
+    return normalizePrefs(isV1 ? migrateV1(fields) : fields);
   } catch {
     return { ...DEFAULT_UI_PREFS };
   }
