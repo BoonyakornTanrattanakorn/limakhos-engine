@@ -350,13 +350,14 @@ class LimakhosApp {
   /** Google ID token waiting for a username (first sign-in of an unknown account). */
   private authPendingCredential: string | null = null;
   private authUsernameDraft = "";
-  private authUsernameError: string | null = null;
+  private authUsernameError: LocalizedText | null = null;
   private authBusy = false;
   /** Ply for which the online clock already triggered a `sync` (at most one per ply). */
   private onlineFlagSyncPly = -1;
   private guestName: string = localStorage.getItem(LS_GUEST_KEY) || "Guest";
   private onlineTimeControl = "5+3";
-  private onlineError: string | null = null;
+  /** Built when shown, so the text follows a language change. */
+  private onlineError: LocalizedText | null = null;
   private openRooms: RoomSummary[] = [];
   private leaderboardPlayers: UserRecord[] = [];
   private recentGames: GameSummary[] = [];
@@ -3274,8 +3275,8 @@ class LimakhosApp {
     } catch (err) {
       this.onlineError =
         err instanceof OnlineApiError && err.status < 500 && !isMissingBackend(err)
-          ? err.message
-          : this.t().onlineOfflineError;
+          ? literalText(err.message)
+          : (t) => t.onlineOfflineError;
       this.renderOnlinePanel();
       return;
     }
@@ -3301,7 +3302,6 @@ class LimakhosApp {
   /** Exchange the Google credential for a session; `username` is only sent after the prompt. */
   private async handleGoogleCredential(credential: string, username?: string): Promise<void> {
     if (this.authBusy) return;
-    const t = this.t();
     this.authBusy = true;
     this.onlineError = null;
     this.authUsernameError = null;
@@ -3327,16 +3327,17 @@ class LimakhosApp {
       this.authBusy = false;
       if (err instanceof OnlineApiError && err.status === 409) {
         this.authPendingCredential = credential;
-        this.authUsernameError = t.usernameTaken;
+        this.authUsernameError = (t) => t.usernameTaken;
       } else if (err instanceof OnlineApiError && username !== undefined && err.status === 400) {
         this.authPendingCredential = credential;
-        this.authUsernameError = err.message;
+        this.authUsernameError = literalText(err.message);
       } else if (err instanceof OnlineApiError) {
         // 401 (expired or rejected token) and anything else: start over from the button.
         this.authPendingCredential = null;
-        this.onlineError = `${t.signInFailed}: ${err.message}`;
+        const detail = err.message;
+        this.onlineError = (t) => `${t.signInFailed}: ${detail}`;
       } else {
-        this.onlineError = t.signInNetworkError;
+        this.onlineError = (t) => t.signInNetworkError;
       }
       this.renderOnlinePanel();
     }
@@ -3348,7 +3349,7 @@ class LimakhosApp {
     const username = raw.trim();
     this.authUsernameDraft = username;
     if (!isValidUsername(username)) {
-      this.authUsernameError = this.t().usernameInvalid;
+      this.authUsernameError = (t) => t.usernameInvalid;
       this.renderOnlinePanel();
       return;
     }
@@ -3415,10 +3416,8 @@ class LimakhosApp {
     } catch (err) {
       this.onlineError =
         err instanceof TypeError || isMissingBackend(err)
-          ? this.t().onlineOfflineError
-          : err instanceof Error
-            ? err.message
-            : String(err);
+          ? (t) => t.onlineOfflineError
+          : literalText(err instanceof Error ? err.message : String(err));
       this.renderOnlinePanel();
     }
   }
@@ -3453,7 +3452,7 @@ class LimakhosApp {
           this.applyOnlineSnapshot(state);
         },
         onError: (message) => {
-          this.onlineError = message;
+          this.onlineError = literalText(message);
           this.showToast(message);
           this.renderOnlinePanel();
         },
@@ -3487,9 +3486,8 @@ class LimakhosApp {
     this.authUser = null;
     localStorage.removeItem(LS_TOKEN_KEY);
     if (this.onlineRoomId === roomId) this.leaveOnlineRoom(true);
-    const message = this.t().sessionExpired;
-    this.onlineError = message;
-    this.showToast(message);
+    this.onlineError = (t) => t.sessionExpired;
+    this.showToast(this.t().sessionExpired);
     this.renderUserChip();
     this.renderOnlinePanel();
   }
@@ -4050,7 +4048,7 @@ class LimakhosApp {
     const t = this.t();
 
     const alertHtml = this.onlineError
-      ? `<div class="online-alert">${escapeHtml(this.onlineError)}</div>`
+      ? `<div class="online-alert">${escapeHtml(this.onlineError(this.t()))}</div>`
       : "";
 
     const inviteHtml = this.onlineRoomId
@@ -4089,7 +4087,7 @@ class LimakhosApp {
               <input class="li-input" id="inp-new-username" value="${escapeHtml(this.authUsernameDraft)}" maxlength="24" autocomplete="username" autocapitalize="off" spellcheck="false" />
             </label>
             <div class="badge-muted">${escapeHtml(t.chooseUsernameHint)}</div>
-            ${this.authUsernameError ? `<div class="online-alert" role="alert">${escapeHtml(this.authUsernameError)}</div>` : ""}
+            ${this.authUsernameError ? `<div class="online-alert" role="alert">${escapeHtml(this.authUsernameError(this.t()))}</div>` : ""}
             <div class="inline-row">
               <button type="button" class="li-btn is-sm is-primary" id="btn-username-submit" ${this.authBusy ? "disabled" : ""}>${escapeHtml(t.createAccount)}</button>
               <button type="button" class="li-btn is-sm" id="btn-username-cancel">${escapeHtml(t.cancel)}</button>
@@ -6480,12 +6478,20 @@ class LimakhosApp {
   }
 }
 
-/** Register the service worker (production builds only) so the site works offline. */
+/** Text that is looked up at render time instead of being fixed to the language it was raised in. */
+type LocalizedText = (t: (typeof MESSAGES)[Locale]) => string;
+
+/** Text from the server or browser, which has no translation. */
+function literalText(text: string): LocalizedText {
+  return () => text;
+}
+
 /** A static host with no backend (GitHub Pages) answers API calls with 404 or 405. */
 function isMissingBackend(err: unknown): boolean {
   return err instanceof OnlineApiError && (err.status === 404 || err.status === 405);
 }
 
+/** Register the service worker (production builds only) so the site works offline. */
 function registerServiceWorker(onFirstInstall: () => void): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   window.addEventListener("load", () => {
